@@ -128,7 +128,7 @@ struct Filmstrip: View {
         let cover = editor.project.intro?.photo == true ? editor.project.media.first(where: { !$0.video }) ?? editor.project.media.first : nil
         ScrollViewReader { reader in
             ScrollView(.horizontal) {
-                LazyHStack(spacing: 14) {
+                LazyHStack(spacing: 0) {
                     ForEach(Array(editor.project.slides.enumerated()), id: \.element.id) { index, slide in
                         let highlight = editor.selection == index
                         VStack(spacing: 7) {
@@ -153,8 +153,15 @@ struct Filmstrip: View {
                             }.font(.caption.monospacedDigit()).foregroundStyle(highlight ? Color.honey : Color.secondary)
                         }.frame(width: 128).contentShape(Rectangle()).id(slide.id)
                         .onTapGesture { editor.select(index) }
+                        .padding(.leading, slide.intro == nil ? 24 : 0)
+                        .overlay(alignment: .leading) {
+                            if slide.intro == nil {
+                                SlideGap(editor: editor, index: index).frame(width: 24)
+                            }
+                        }
                     }
-                }.padding(.horizontal, 22).padding(.vertical, 12)
+                    SlideGap(editor: editor, index: editor.project.slides.count).frame(width: 24, height: 96)
+                }.padding(.horizontal, 10).padding(.vertical, 12)
             }
             .onChange(of: editor.selection) { _, value in
                 if editor.project.slides.indices.contains(value) {

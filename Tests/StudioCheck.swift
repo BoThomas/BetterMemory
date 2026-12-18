@@ -60,12 +60,46 @@ import SwiftUI
         }
         let targets = visibleSwaps()
         print("Swap targets", targets.count)
-        precondition(targets.count == 6)
+        let gaps = targets.filter { $0.gap != nil }
+        precondition(gaps.compactMap(\.gap).sorted() == [0, 1, 2, 3])
+        precondition(targets.count - gaps.count == 6)
         for v in targets {
             let pt = view.superview!.convert(NSPoint(x: v.bounds.midX, y: v.bounds.midY), from: v)
             precondition(view.hitTest(pt) === v, "Drag surface is blocked: \(v.name), \(String(describing: view.hitTest(pt)))")
         }
-        let thumb = targets.first(where: { $0.thumbnail?.id == p.slides[0].id })!
+        let gap = gaps.first { $0.gap == 1 }!
+        let middle = NSPoint(x: gap.bounds.midX, y: gap.bounds.midY)
+        let photoSource = SwapItem.clip(p.media[0].id)
+        editor.dragSource = photoSource
+        try await snapshot("gaps")
+        let drop = gap.destination(for: photoSource, at: middle, modifiers: [])!
+        precondition(drop.action == .insert(p.media[0].id, 1))
+        precondition(gap.perform(drop))
+        editor.dragSource = nil
+        precondition(editor.project.slides.count == 4 && editor.slide?.clips == [p.media[0]])
+        precondition(editor.selection == 1 && editor.project.slides[0].clips.count == 2)
+        precondition(editor.project.slides[2] == p.slides[1] && editor.project.slides[3] == p.slides[2])
+        precondition(editor.project.order == .manual && editor.selectedClip == p.media[0].id)
+        let inserted = editor.project
+        try await snapshot("inserted")
+        editor.undo()
+        precondition(editor.project == p)
+        editor.redo()
+        precondition(editor.project == inserted)
+        editor.undo()
+        try await snapshot("restored")
+        let restored = visibleSwaps()
+        let end = restored.first { $0.gap == 3 }!
+        let video = p.slides[1].clips[0]
+        precondition(video.video && video.start > 0 && video.length != nil)
+        let videoDrop = end.destination(for: .clip(video.id), at: middle, modifiers: [])!
+        precondition(end.destination(for: .slide(p.slides[1].id), at: middle, modifiers: [])?.action == videoDrop.action)
+        precondition(end.destination(for: .slide(p.slides[0].id), at: middle, modifiers: []) == nil)
+        precondition(end.perform(videoDrop))
+        precondition(editor.selection == 2 && editor.slide == p.slides[1] && editor.slide?.clips == [video])
+        editor.undo()
+        precondition(editor.project == p)
+        let thumb = restored.first(where: { $0.thumbnail?.id == p.slides[0].id })!
         for (c, box) in zip(p.slides[0].clips, p.slides[0].frames) {
             let at = NSPoint(x: box.midX * 8, y: box.midY * 8)
             precondition(thumb.target(for: .clip(p.media.last!.id), at: at)?.0 == .clip(c.id))

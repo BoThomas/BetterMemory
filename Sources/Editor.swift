@@ -87,6 +87,7 @@ final class Editor: ObservableObject {
     @Published var selectedClip: UUID?
     @Published var tab: Panel = .film
     @Published var playing = false
+    @Published var dragSource: SwapItem?
     @Published var progress = 0.0
     @Published var operation: String?
     @Published var message: String?
@@ -202,6 +203,27 @@ final class Editor: ObservableObject {
 
     func rearrange() {
         edit(focus: 0) { $0.arrange($0.media, shuffleLayouts: true) }
+    }
+
+    func insertionClip(_ source: SwapItem, at gap: Int) -> UUID? {
+        let clipID: UUID
+        switch source {
+        case .clip(let id): clipID = id
+        case .slide(let id):
+            guard let slide = project.slides.first(where: { $0.id == id }),
+                  slide.clips.count == 1 else { return nil }
+            clipID = slide.clips[0].id
+        }
+        return project.insertionSource(clipID, at: gap) == nil ? nil : clipID
+    }
+
+    func insertSlide(for clipID: UUID, at gap: Int) -> Bool {
+        guard !busy else { return false }
+        var copy = project
+        guard let index = copy.insertSlide(for: clipID, at: gap) else { return false }
+        edit(focus: index) { $0 = copy }
+        selectedClip = clipID
+        return true
     }
 
     func move(_ clipID: UUID, into slideID: UUID) -> Bool {

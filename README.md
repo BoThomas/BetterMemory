@@ -21,7 +21,8 @@ Eine neue Sortierung gruppiert alle Medien neu. Dasselbe passiert beim Hinzufüg
 ## Tauschen und Verschieben per Drag & Drop
 
 - **Innerhalb einer Slide** ein Bild oder Video in der pausierten Vorschau auf ein anderes ziehen. Das geht auch in der Medienliste unter **Slide**.
-- **Zwischen Slides** das Bild aus der Vorschau oder Medienliste auf das gewünschte Teilbild einer Miniatur unten im Filmstreifen ziehen.
+- **Eigene Slide erstellen** geht ohne Zusatztaste. Ziehe ein Foto oder Video aus der Vorschau oder der Medienliste auf das Plus zwischen zwei Miniaturen. Die grüne Linie zeigt die Einfügeposition. Auch vor der ersten Medien-Slide und am Ende gibt es eine Lücke. Eine bereits einzeln belegte Slide kannst du direkt im Filmstreifen in eine andere Lücke ziehen. Der Videoausschnitt bleibt erhalten. ⌘Z nimmt den gesamten Schritt zurück.
+- **Zum Tauschen zwischen Slides** das Bild aus der Vorschau oder Medienliste auf das gewünschte Teilbild einer Miniatur unten im Filmstreifen ziehen.
 - **Hinzufügen** geht mit ⌃ Ctrl. Beginne das Bild zu ziehen und halte dann Ctrl bis zum Loslassen auf der Ziel-Slide im Filmstreifen. Der grüne Rahmen markiert die Ziel-Slide. Das Bild zieht von der bisherigen Slide um. Wird diese leer, entfällt sie. Bei „Slide voll“ ist die unter **Film** eingestellte Höchstzahl erreicht und es ändert sich nichts.
 - **Ganze Slides** im Filmstreifen aufeinanderziehen. Die Titelfolie bleibt am Anfang.
 

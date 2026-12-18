@@ -31,16 +31,30 @@ struct SwapSurface: NSViewRepresentable {
     }
 }
 
+// Keep drop targets in the gaps even when the hints are hidden, so the strip
+// doesn't shift under the pointer when the drag begins.
+struct SlideGap: NSViewRepresentable {
+    @ObservedObject var editor: Editor
+    let index: Int
+    func makeNSView(context: Context) -> SwapView { SwapView(frame: .zero) }
+    func updateNSView(_ view: SwapView, context: Context) {
+        view.editor = editor
+        view.gap = index
+        view.needsDisplay = true
+    }
+}
+
 final class SwapView: NSView, NSDraggingSource {
     private static let type = NSPasteboard.PasteboardType("de.bothomas.bettermemory.swap")
     weak var editor: Editor?
     var item: SwapItem?
+    var gap: Int?
     var thumbnail: Slide?
     var name = ""
     var source: SwapItem?
     private var start: NSPoint?
     enum Action: Equatable {
-        case swap(SwapItem), add(UUID), full
+        case swap(SwapItem), add(UUID), insert(UUID, Int), full
     }
     struct Destination {
         let source: SwapItem
@@ -60,7 +74,9 @@ final class SwapView: NSView, NSDraggingSource {
         registerForDraggedTypes([Self.type])
     }
     required init?(coder: NSCoder) { nil }
-    override func resetCursorRects() { addCursorRect(bounds, cursor: .openHand) }
+    override func resetCursorRects() {
+        if item != nil { addCursorRect(bounds, cursor: .openHand) }
+    }
     override func mouseDown(with event: NSEvent) { start = event.locationInWindow }
     override func mouseUp(with event: NSEvent) {
         guard start != nil, let item, let editor else { return }
@@ -73,6 +89,7 @@ final class SwapView: NSView, NSDraggingSource {
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {
+        guard item != nil else { return nil }
         let menu = NSMenu()
         let entry = menu.addItem(withTitle: item?.isSlide == true ? "Slide entfernen" : "Aus dem Film entfernen",
                                  action: #selector(removeItem), keyEquivalent: "")
@@ -109,6 +126,7 @@ final class SwapView: NSView, NSDraggingSource {
         let point = convert(event.locationInWindow, from: nil)
         drag.setDraggingFrame(NSRect(x: point.x + 10, y: point.y + 12, width: size.width, height: size.height), contents: badge)
         source = item
+        editor.dragSource = item
         needsDisplay = true
         beginDraggingSession(with: [drag], event: event, source: self)
     }
@@ -118,6 +136,7 @@ final class SwapView: NSView, NSDraggingSource {
     }
     func ignoreModifierKeys(for session: NSDraggingSession) -> Bool { true }
     func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
+        editor?.dragSource = nil
         source = nil
         highlight = nil
     }
@@ -134,6 +153,10 @@ final class SwapView: NSView, NSDraggingSource {
     }
     func destination(for source: SwapItem, at point: NSPoint, modifiers: NSEvent.ModifierFlags) -> Destination? {
         guard bounds.contains(point) else { return nil }
+        if let gap {
+            guard let id = editor?.insertionClip(source, at: gap) else { return nil }
+            return Destination(source: source, action: .insert(id, gap), rect: bounds)
+        }
         if case .clip(let id) = source, let thumbnail, modifiers.contains(.control) {
             guard let editor, thumbnail.intro == nil, !thumbnail.clips.contains(where: { $0.id == id }) else { return nil }
             let free = thumbnail.clips.count < editor.project.settings.maximum
@@ -151,7 +174,7 @@ final class SwapView: NSView, NSDraggingSource {
     override func wantsPeriodicDraggingUpdates() -> Bool { true }
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { draggingUpdated(sender) }
     override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
-        if thumbnail != nil, let event = NSApp.currentEvent { _ = autoscroll(with: event) }
+        if thumbnail != nil || gap != nil, let event = NSApp.currentEvent { _ = autoscroll(with: event) }
         highlight = destination(sender)
         return highlight?.valid == true ? .move : []
     }
@@ -160,15 +183,39 @@ final class SwapView: NSView, NSDraggingSource {
     override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool { destination(sender)?.valid == true }
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
         defer { highlight = nil }
-        guard let drop = destination(sender), let editor else { return false }
+        guard let drop = destination(sender) else { return false }
+        return perform(drop)
+    }
+
+    func perform(_ drop: Destination) -> Bool {
+        guard let editor else { return false }
         switch drop.action {
         case .swap(let to): return editor.exchange(drop.source, to)
         case .add(let target): return editor.move(drop.source.id, into: target)
+        case .insert(let clipID, let index): return editor.insertSlide(for: clipID, at: index)
         case .full: return false
         }
     }
 
     override func draw(_ dirtyRect: NSRect) {
+        if let gap {
+            guard let editor, let dragging = editor.dragSource,
+                  editor.insertionClip(dragging, at: gap) != nil else { return }
+            let active = highlight != nil
+            let mint = NSColor(srgbRed: 0.55, green: 0.93, blue: 0.75, alpha: 1)
+            let x = bounds.midX, y = bounds.midY
+            let radius: CGFloat = active ? 9 : 6
+            mint.withAlphaComponent(active ? 1 : 0.55).setFill()
+            if active {
+                NSBezierPath(roundedRect: bounds.insetBy(dx: x - 1.5, dy: 1), xRadius: 1.5, yRadius: 1.5).fill()
+            }
+            NSBezierPath(ovalIn: NSRect(x: x-radius, y: y-radius, width: radius*2, height: radius*2)).fill()
+            NSColor.black.setFill()
+            let arm: CGFloat = active ? 5 : 3.5
+            NSRect(x: x-arm, y: y-1, width: arm*2, height: 2).fill()
+            NSRect(x: x-1, y: y-arm, width: 2, height: arm*2).fill()
+            return
+        }
         guard let rect = highlight?.rect ?? (source != nil ? bounds : nil) else { return }
         let frame = NSBezierPath(roundedRect: rect.insetBy(dx: 2, dy: 2), xRadius: 5, yRadius: 5)
         let color: NSColor

@@ -200,7 +200,7 @@ struct SlideOptions: View {
                 VideoOptions(editor: editor, clip: clip)
             }
             Divider()
-            Text("Zum Tauschen ein Bild auf ein anderes ziehen. Halte beim Ziehen auf eine andere Slide ⌃ Ctrl, um das Bild dort hinzuzufügen.")
+            Text("Für eine eigene Slide ziehe das Foto oder Video auf das Plus zwischen zwei Slides. Auf einer Slide tauschst du es aus oder fügst es mit ⌃ Ctrl hinzu.")
                 .font(.callout).foregroundStyle(.secondary)
         } else { Text("Wähle zuerst deine Medien.") }
     }

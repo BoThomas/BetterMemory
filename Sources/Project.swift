@@ -168,6 +168,26 @@ struct Project: Codable, Equatable {
         return slides.firstIndex { $0.id == slideID }
     }
 
+    // Gap indices refer to the filmstrip before we remove the dragged clip.
+    func insertionSource(_ clipID: UUID, at gap: Int) -> Int? {
+        guard (0...slides.count).contains(gap), gap > 0 || intro == nil,
+              let from = slides.firstIndex(where: { $0.clips.contains { $0.id == clipID } }) else { return nil }
+        if slides[from].clips.count == 1 && (gap == from || gap == from + 1) { return nil }
+        return from
+    }
+
+    mutating func insertSlide(for clipID: UUID, at gap: Int) -> Int? {
+        guard let from = insertionSource(clipID, at: gap),
+              let clip = slides[from].clips.first(where: { $0.id == clipID }) else { return nil }
+        let standalone = slides[from].clips.count == 1
+        let destination = gap - (standalone && from < gap ? 1 : 0)
+        let slide = standalone ? slides.remove(at: from) : Slide(clips: [clip])
+        if !standalone { remove(clipID, at: from) }
+        slides.insert(slide, at: destination)
+        order = .manual
+        return destination
+    }
+
     mutating func swap(_ a: UUID, _ b: UUID) {
         if let i = slides.firstIndex(where: { $0.id == a }),
            let j = slides.firstIndex(where: { $0.id == b }) {

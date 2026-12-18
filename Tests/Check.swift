@@ -49,6 +49,22 @@ struct Check {
         precondition(manual.slides.allSatisfy(best))
         manual.remove(clips[4].id)
         precondition(manual.slides.allSatisfy(best))
+        var split = Project(slides: [Slide(clips: Array(clips[0..<3])), Slide(clips: [clips[4]])])
+        split.setIntro(Intro())
+        let oldSlide = split.slides[2]
+        let video = clips.first(where: { $0.video })!
+        split.slides[1].clips.append(video)
+        let beforeSplit = split
+        precondition(split.insertSlide(for: video.id, at: 0) == nil)
+        precondition(split.insertSlide(for: video.id, at: 4) == nil)
+        precondition(split.insertSlide(for: clips[4].id, at: 2) == nil)
+        precondition(split == beforeSplit)
+        precondition(split.insertSlide(for: video.id, at: 2) == 2)
+        precondition(split.slides[2].clips == [video] && split.slides[3] == oldSlide)
+        precondition(best(split.slides[1]) && split.intro != nil)
+        precondition(split.insertSlide(for: video.id, at: 1) == 1)
+        precondition(split.slides[1].clips == [video] && split.media.count == beforeSplit.media.count)
+        precondition(Set(split.media.map(\.id)) == Set(beforeSplit.media.map(\.id)))
         var project = Project()
         precondition(project.order == .oldest)
         project.arrange(clips)
