@@ -26,6 +26,29 @@ struct Check {
         precondition(MediaOrder.newest.sorted([oldest, newest]) == [newest, oldest])
         precondition(MediaOrder.name.sorted([oldest, newest]) == [newest, oldest])
         precondition(MediaOrder.reverseName.sorted([newest, oldest]) == [oldest, newest])
+        var repeated = clips[5]
+        repeated.captured = date
+        var months = Project(slides: [Slide(clips: [oldest]), Slide(clips: [repeated]), Slide(clips: [newest])])
+        precondition(months.monthLabels().isEmpty)
+        months.showMonths = true
+        months.setIntro(Intro())
+        precondition(months.monthLabels() == [1: ["März 2020"], 3: ["November 2023"]])
+        precondition(months.move(newest.id, into: months.slides[2].id) == 2)
+        precondition(months.monthLabels()[2] == ["November 2023"])
+        var manual = Project(slides: [
+            Slide(clips: Array(clips[0..<3]), layout: 4),
+            Slide(clips: Array(clips[3..<6]), layout: 4)
+        ])
+        func best(_ slide: Slide) -> Bool {
+            let options = slide.options
+            return options[slide.layout].loss == options.map(\.loss).min()
+        }
+        manual.swap(clips[0].id, clips[3].id)
+        precondition(manual.slides.allSatisfy(best))
+        precondition(manual.move(clips[1].id, into: manual.slides[1].id) == 1)
+        precondition(manual.slides.allSatisfy(best))
+        manual.remove(clips[4].id)
+        precondition(manual.slides.allSatisfy(best))
         var project = Project()
         precondition(project.order == .oldest)
         project.arrange(clips)
@@ -112,7 +135,8 @@ struct Check {
         precondition(abs(song.playable - 1) < 0.001)
         var mix = Project(settings: Settings(still: 1, dissolve: 0),
                           slides: [Slide(clips: [clip]), Slide(clips: [clips[1]])], music: [song])
-        mix.setIntro(Intro(text: "Erinnerungen", photo: false, duration: 1))
+        mix.showMonths = true
+        mix.setIntro(Intro(text: "Unsere\nErinnerungen", photo: false, duration: 1))
         mix.arrange(mix.media)
         precondition(mix.slides.count == 3 && mix.intro != nil)
         let saved = dir.appendingPathComponent("mixed.bettermemory")

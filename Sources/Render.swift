@@ -57,6 +57,8 @@ final class Renderer {
     let context = CIContext(options: [.cacheIntermediates: false, .workingColorSpace: CGColorSpace(name: CGColorSpace.sRGB)!])
     let color = CGColorSpace(name: CGColorSpace.sRGB)!
     private var titleImage: CIImage?
+    private let months: [Int: [String]]
+    private var monthImages: [Int: CIImage] = [:]
     private var streams: [UUID: VideoStream] = [:]
     private var photos: [UUID: CIImage] = [:]
     private var frames: [Int: [CGRect]] = [:]
@@ -64,6 +66,7 @@ final class Renderer {
     init(_ project: Project, width: Int) {
         self.project = project
         timeline = Timeline(project)
+        months = project.monthLabels()
         bounds = CGRect(x: 0, y: 0, width: width, height: width * 9 / 16)
     }
 
@@ -111,6 +114,34 @@ final class Renderer {
         let result = CIImage(cgImage: overlay).composited(over: background)
         titleImage = result
         return result
+    }
+
+    private func monthBadge(_ labels: [String]) throws -> CIImage {
+        let unit = bounds.height / 1080
+        let font = NSFont.systemFont(ofSize: 36 * unit, weight: .semibold)
+        let lines = labels.map { label in
+            CTLineCreateWithAttributedString(NSAttributedString(string: label,
+                attributes: [.font: font, .foregroundColor: NSColor.white]))
+        }
+        let widths = lines.map { CTLineGetTypographicBounds($0, nil, nil, nil) }
+        let w = ceil((widths.max() ?? 0) + 52 * unit)
+        let h = ceil((CGFloat(labels.count) * 47 + 26) * unit)
+        guard let ctx = CGContext(data: nil, width: Int(w), height: Int(h), bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: color, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { throw Problem("Monat kann nicht eingeblendet werden.") }
+        let radius = unit * 15
+        ctx.setFillColor(red: 0.035, green: 0.04, blue: 0.055, alpha: 0.64)
+        ctx.addPath(CGPath(roundedRect: CGRect(x: 0, y: 0, width: w, height: h),
+                           cornerWidth: radius, cornerHeight: radius, transform: nil))
+        ctx.fillPath()
+        for (i, line) in lines.enumerated() {
+            ctx.textPosition = CGPoint(x: w - widths[i] - 26 * unit, y: h - CGFloat(49 + 47 * i) * unit)
+            CTLineDraw(line, ctx)
+        }
+        guard let cg = ctx.makeImage() else { throw Problem("Monat kann nicht gezeichnet werden.") }
+        return CIImage(cgImage: cg).transformed(by: CGAffineTransform(
+            translationX: (bounds.width - w - 56 * unit).rounded(),
+            y: (bounds.height - h - 48 * unit).rounded()))
     }
 
     private func renderSlide(_ index: Int, elapsed: Double) async throws -> CIImage {
@@ -171,6 +202,19 @@ final class Renderer {
                 image = tile.composited(over: image)
             }
         }
+        if let labels = months[index] {
+            let duration = min(3, timeline.entries[index].duration)
+            if elapsed < duration {
+                if monthImages[index] == nil { monthImages[index] = try monthBadge(labels) }
+                if let badge = monthImages[index] {
+                    let opacity = min(1, (duration - elapsed) / min(0.4, duration * 0.2))
+                    let faded = badge.applyingFilter("CIColorMatrix", parameters: [
+                        "inputAVector": CIVector(x: 0, y: 0, z: 0, w: opacity)
+                    ])
+                    image = faded.composited(over: image)
+                }
+            }
+        }
         return image
     }
 
@@ -180,6 +224,7 @@ final class Renderer {
         let elapsed = time - entry.start
         let blend = single == nil && i > 0 && elapsed < entry.overlap && entry.overlap > 0
         let active = Set(project.slides[(blend ? i-1 : i)...i].flatMap { $0.clips.map(\.id) })
+        monthImages = monthImages.filter { $0.key == i || (blend && $0.key == i-1) }
         photos = photos.filter { active.contains($0.key) }
         streams = streams.filter { active.contains($0.key) }
         let current = try await renderSlide(i, elapsed: elapsed)

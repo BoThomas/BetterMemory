@@ -78,23 +78,36 @@ struct BetterMemory: App {
     }
 }
 
+private struct SaveIcon: Shape {
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        path.addLines([CGPoint(x: 2, y: 1), CGPoint(x: 13, y: 1), CGPoint(x: 17, y: 5), CGPoint(x: 17, y: 16),
+                       CGPoint(x: 16, y: 17), CGPoint(x: 2, y: 17), CGPoint(x: 1, y: 16),
+                       CGPoint(x: 1, y: 2), CGPoint(x: 2, y: 1)])
+        path.addRect(CGRect(x: 5, y: 1, width: 7, height: 5))
+        path.addRect(CGRect(x: 4, y: 10, width: 10, height: 7))
+        return path.applying(CGAffineTransform(scaleX: rect.width / 18, y: rect.height / 18))
+    }
+}
+
 struct Studio: View {
     @ObservedObject var editor: Editor
 
     var body: some View {
-        Group {
-            if editor.empty && editor.project.music.isEmpty { Welcome(editor: editor) }
-            else { Workspace(editor: editor) }
-        }
-        .frame(minWidth: 940, minHeight: 640)
-        .dropDestination(for: URL.self) { urls, _ in editor.dropMusic(urls) }
+        StudioContent(editor: editor)
         .preferredColorScheme(.dark)
         .tint(.honey)
         .navigationTitle(editor.empty ? "BetterMemory" : editor.title)
         .toolbar {
             ToolbarItemGroup(placement: .navigation) {
-                Button { editor.open() } label: { Label("Projekt öffnen", systemImage: "doc") }.help("Projekt öffnen (⌘O)")
-                Button { editor.save() } label: { Label("Sichern", systemImage: "square.and.arrow.down") }.help("Projekt sichern (⌘S)")
+                Button { editor.open() } label: { Label("Projekt öffnen", systemImage: "folder") }.help("Projekt öffnen (⌘O)")
+                Button { editor.save() } label: {
+                    Label {
+                        Text("Projekt sichern")
+                    } icon: {
+                        SaveIcon().stroke(style: StrokeStyle(lineWidth: 1.5, lineJoin: .round)).frame(width: 17, height: 17)
+                    }
+                }.help("Projekt sichern (⌘S)")
             }
             ToolbarItemGroup {
                 Button { editor.undo() } label: { Label("Rückgängig", systemImage: "arrow.uturn.backward") }.disabled(!editor.canUndo).help("Rückgängig (⌘Z)")

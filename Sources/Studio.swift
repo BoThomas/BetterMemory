@@ -6,6 +6,48 @@ extension Color {
     static let panel = Color(red: 0.125, green: 0.126, blue: 0.146)
 }
 
+private struct WelcomeButton: ButtonStyle {
+    let primary: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 14, weight: .medium))
+            .foregroundStyle(primary ? Color.desk : Color.white)
+            .padding(.horizontal, 17).frame(height: 36)
+            .background(primary ? Color.honey : Color.white.opacity(0.13), in: Capsule())
+            .opacity(configuration.isPressed ? 0.78 : 1)
+    }
+}
+
+struct StudioContent: View {
+    final class DropState: ObservableObject { @Published var targeted = false }
+    @StateObject private var drop = DropState()
+    @ObservedObject var editor: Editor
+
+    var body: some View {
+        Group {
+            if editor.empty && editor.project.music.isEmpty { Welcome(editor: editor) }
+            else { Workspace(editor: editor) }
+        }
+        .frame(minWidth: 940, minHeight: 640)
+        .contentShape(Rectangle())
+        .dropDestination(for: URL.self) { urls, _ in editor.dropFiles(urls) } isTargeted: { drop.targeted = $0 }
+        .overlay {
+            if drop.targeted {
+                RoundedRectangle(cornerRadius: 12)
+                    .fill(Color.honey.opacity(0.10))
+                    .strokeBorder(Color.honey, style: StrokeStyle(lineWidth: 3, dash: [9, 5]))
+                    .padding(9)
+                    .overlay {
+                        Label("Zum Hinzufügen loslassen", systemImage: "plus.circle.fill")
+                            .font(.headline).foregroundStyle(Color.desk).padding(14).background(Color.honey, in: Capsule())
+                    }
+                    .allowsHitTesting(false)
+            }
+        }
+    }
+}
+
 struct Welcome: View {
     @ObservedObject var editor: Editor
     var body: some View {
@@ -13,19 +55,20 @@ struct Welcome: View {
             Spacer()
             Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 116, height: 116)
             Text("BetterMemory").font(.system(size: 36, weight: .semibold, design: .rounded))
-            Text("Wähle deine Fotos und Videos. Die Slides entstehen automatisch.")
+            Text("Ziehe Fotos, Videos oder ganze Ordner in dieses Fenster.")
                 .foregroundStyle(.secondary).font(.title3)
             HStack(spacing: 12) {
                 Button { editor.importFiles(folder: true) } label: { Label("Ordner wählen", systemImage: "folder") }
-                    .buttonStyle(.borderedProminent).tint(.honey).foregroundStyle(.black)
+                    .buttonStyle(WelcomeButton(primary: true))
                 Button { editor.importFiles() } label: { Label("Dateien wählen", systemImage: "photo.on.rectangle") }
-            }.controlSize(.large).padding(.top, 10)
+                    .buttonStyle(WelcomeButton(primary: false))
+            }.padding(.top, 10)
             HStack(spacing: 18) {
                 Button("Projekt öffnen …") { editor.open() }
                 if editor.hasDraft {
                     Button("Entwurf laden") { editor.open(draft: true) }
                 }
-            }.buttonStyle(.link)
+            }.buttonStyle(.plain).foregroundStyle(Color.honey)
             Spacer()
             Label("Alle Medien bleiben auf deinem Mac.", systemImage: "lock")
                 .font(.callout).foregroundStyle(.secondary).padding(.bottom, 28)
@@ -208,7 +251,6 @@ struct Workspace: View {
                     Button { editor.tab = .music; if editor.project.music.isEmpty { editor.importFiles(music: true) } } label: {
                         Label(editor.project.music.isEmpty ? "Musik hinzufügen" : "\(editor.project.music.count) Titel", systemImage: "music.note")
                     }
-                    Text("Slides zum Tauschen aufeinanderziehen").font(.callout).foregroundStyle(.secondary)
                     Button { editor.edit { $0.slides.remove(at: editor.selection) } } label: {
                         Image(systemName: "trash")
                     }.help("Slide aus dem Film entfernen")

@@ -7,10 +7,9 @@ import SwiftUI
         app.finishLaunching()
         let editor = Editor(recovery: URL(fileURLWithPath: ".build/draft.bettermemory"))
         let p = try Project.read(URL(fileURLWithPath: ".build/film.bettermemory"))
-        editor.edit { $0 = p }
         let win = NSWindow(contentRect: NSRect(x: 0,y: 0,width: 1150,height: 800),styleMask: [.titled,.resizable], backing: .buffered,defer: false)
         win.appearance = NSAppearance(named: .darkAqua)
-        let view = NSHostingView(rootView: Workspace(editor:editor).tint(.honey))
+        let view = NSHostingView(rootView: StudioContent(editor:editor).tint(.honey))
         win.contentView = view
         win.orderBack(nil)
         func snapshot(_ name: String) async throws {
@@ -20,12 +19,46 @@ import SwiftUI
             view.cacheDisplay(in:rect,to:bitmap)
             try bitmap.representation(using:.png,properties:[:])!.write(to: URL(fileURLWithPath: ".build/" + name + ".png"))
         }
+        try await snapshot("welcome")
+        precondition(editor.dropFiles([p.media[0].url, p.media[3].url, p.music[0].url]))
+        await editor.worker?.value
+        precondition(editor.project.media.count == 2 && editor.project.music.count == 1)
+        editor.undo()
+        precondition(editor.empty && editor.project.music.isEmpty)
+        precondition(editor.dropFiles([URL(fileURLWithPath: ".build/fixtures")]))
+        await editor.worker?.value
+        precondition(editor.project.media.count == 1000)
+        editor.undo()
+        editor.edit { $0 = p }
+        editor.select(1)
+        editor.setCount(1, minimum: false)
+        precondition(editor.project.slides.count == p.media.count)
+        editor.undo()
+        precondition(editor.project == p && editor.selection == 1)
+        editor.setCount(3, minimum: true)
+        editor.undo()
+        precondition(editor.project == p)
+        editor.rearrange()
+        let regrouped = editor.project
+        precondition(regrouped != p)
+        editor.undo()
+        precondition(editor.project == p && editor.selection == 1)
+        editor.redo()
+        precondition(editor.project == regrouped)
+        editor.undo()
+        editor.select(0)
+        editor.displayMonths(true)
+        try await snapshot("month")
+        editor.undo()
         try await snapshot("ui")
         func swaps(_ v: NSView) -> [SwapView] {
             if let swap = v as? SwapView { return [swap] }
             return v.subviews.flatMap(swaps)
         }
-        let targets = swaps(view)
+        func visibleSwaps() -> [SwapView] {
+            swaps(view).filter { !$0.isHiddenOrHasHiddenAncestor && !$0.visibleRect.isEmpty }
+        }
+        let targets = visibleSwaps()
         print("Swap targets", targets.count)
         precondition(targets.count == 6)
         for v in targets {
@@ -37,17 +70,36 @@ import SwiftUI
             let at = NSPoint(x: box.midX * 8, y: box.midY * 8)
             precondition(thumb.target(for: .clip(p.media.last!.id), at: at)?.0 == .clip(c.id))
         }
+        let outside = SwapItem.clip(p.media.last!.id)
+        let point = NSPoint(x: 10, y: 10)
+        precondition(thumb.destination(for: outside, at: point, modifiers: [])?.action == .swap(.clip(p.media[0].id)))
+        precondition(thumb.destination(for: outside, at: point, modifiers: .control)?.action == .add(p.slides[0].id))
+        precondition(thumb.destination(for: .clip(p.media[0].id), at: point, modifiers: .control) == nil)
+        precondition(editor.move(p.media.last!.id, into: p.slides[0].id))
+        precondition(editor.project.slides.count == 2 && editor.project.slides[0].clips.count == 4)
+        try await snapshot("filled")
+        let full = visibleSwaps().first(where: { $0.thumbnail?.id == p.slides[0].id })!
+        precondition(full.destination(for: .clip(p.media[3].id), at: point, modifiers: .control)?.action == .full)
+        precondition(!editor.move(p.media[3].id, into: p.slides[0].id))
+        editor.undo()
+        precondition(editor.project == p)
+        precondition(editor.move(p.media[3].id, into: p.slides[2].id))
+        precondition(editor.selection == 1 && editor.slide?.id == p.slides[2].id)
+        editor.undo()
+        precondition(editor.project == p)
         precondition(editor.exchange(.clip(p.media[0].id), .clip(p.media[1].id)))
         precondition(editor.project.media[0] == p.media[1])
         editor.undo()
         precondition(editor.exchange(.slide(p.slides[0].id), .slide(p.slides[2].id)))
         precondition(editor.project.slides[0] == p.slides[2])
         editor.undo()
-        editor.edit(focus: 0) { $0.setIntro(Intro(text: "Sommer am Meer")) }
+        editor.edit(focus: 0) { $0.setIntro(Intro(text: "Sommer\nam Meer")) }
         try await snapshot("intro")
-        precondition(swaps(view).filter { $0.thumbnail != nil }.count == 3)
+        precondition(visibleSwaps().filter { $0.thumbnail != nil }.count == 3)
         editor.undo()
         try await snapshot("ui")
+        editor.chooseClip(p.media[0].id)
+        try await snapshot("layout")
         let photo = editor.preview.frame
         editor.select(1)
         editor.chooseClip(p.slides[1].clips[0].id)
@@ -69,11 +121,11 @@ import SwiftUI
         try await Task.sleep(nanoseconds: 1_000_000_000)
         precondition(editor.playing && editor.preview.position > 0.1)
         editor.pause()
-        precondition(editor.dropMusic([p.music[0].url, p.music[1].url]))
+        precondition(editor.dropFiles([p.music[0].url, p.music[1].url]))
         await editor.worker?.value
         precondition(editor.project.music.count == 4)
         editor.undo()
-        editor.add([URL(fileURLWithPath: ".build/fixtures")], music: false)
+        editor.add([URL(fileURLWithPath: ".build/fixtures")], as: .visual)
         await editor.worker?.value
         precondition(editor.project.media.count == 1005)
         editor.undo()

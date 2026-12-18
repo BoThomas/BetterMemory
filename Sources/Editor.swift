@@ -187,6 +187,32 @@ final class Editor: ObservableObject {
         history.append((project, selection))
         restore(next.0, at: next.1)
     }
+    func setCount(_ value: Int, minimum: Bool) {
+        edit(focus: 0) { project in
+            if minimum {
+                project.settings.minimum = value
+                project.settings.maximum = max(value, project.settings.maximum)
+            } else {
+                project.settings.maximum = value
+                project.settings.minimum = min(value, project.settings.minimum)
+            }
+            project.arrange(project.media)
+        }
+    }
+
+    func rearrange() {
+        edit(focus: 0) { $0.arrange($0.media, shuffleLayouts: true) }
+    }
+
+    func move(_ clipID: UUID, into slideID: UUID) -> Bool {
+        guard !busy else { return false }
+        var copy = project
+        guard let index = copy.move(clipID, into: slideID) else { return false }
+        edit(focus: index) { $0 = copy }
+        selectedClip = clipID
+        return true
+    }
+
     func exchange(_ source: SwapItem, _ target: SwapItem) -> Bool {
         guard !busy, source != target, source.isSlide == target.isSlide else { return false }
         func locate(_ item: SwapItem) -> Int? {
@@ -207,40 +233,58 @@ final class Editor: ObservableObject {
         tab = .slide
     }
 
-    func dropMusic(_ urls: [URL]) -> Bool {
-        let audio = urls.filter { url in
-            url.isFileURL && (UTType(filenameExtension: url.pathExtension)?.conforms(to: .audio) == true ||
-                ["mp3","m4a","aac","wav","aiff","aif","flac","caf"].contains(url.pathExtension.lowercased()))
+    func dropFiles(_ urls: [URL]) -> Bool {
+        let local = urls.filter { url in
+            url.isFileURL && (url.hasDirectoryPath || Media.isVisual(url) || Media.isAudio(url) ||
+                (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true)
         }
-        guard !busy, !audio.isEmpty else { return false }
-        add(audio, music: true)
+        guard !busy, !local.isEmpty else { return false }
+        add(local, as: .automatic)
         return true
+    }
+
+    // Loading missing dates is a single undoable edit, including for projects from 1.0.
+    private func withDates(focus: Int, _ change: @escaping (inout Project) -> Void) {
+        guard !busy else { return }
+        let missing = project.media.filter { $0.captured == nil }
+        guard !missing.isEmpty else { edit(focus: focus, change); return }
+        pause()
+        operation = "Aufnahmedaten werden gelesen"
+        progress = 0
+        worker = Task {
+            var dates: [UUID: Date] = [:]
+            for (i, clip) in missing.enumerated() {
+                if Task.isCancelled { break }
+                dates[clip.id] = try? await Media.clip(clip.url).captured
+                progress = Double(i + 1) / Double(missing.count)
+            }
+            operation = nil
+            guard !Task.isCancelled else { return }
+            edit(focus: focus) { project in
+                for i in project.slides.indices {
+                    for j in project.slides[i].clips.indices {
+                        let id = project.slides[i].clips[j].id
+                        if let date = dates[id] { project.slides[i].clips[j].captured = date }
+                    }
+                }
+                change(&project)
+            }
+        }
+    }
+
+    func displayMonths(_ enabled: Bool) {
+        if enabled { withDates(focus: selection) { $0.showMonths = true } }
+        else { edit { $0.showMonths = nil } }
     }
 
     func sort(_ order: MediaOrder) {
         guard order != .manual else { edit { $0.order = .manual }; return }
-        let media = project.media
-        if (order == .oldest || order == .newest) && media.contains(where: { $0.captured == nil }) {
-            // Old projects have no capture dates. Resolve them only when requested.
-            pause()
-            operation = "Aufnahmedaten werden gelesen"
-            progress = 0
-            worker = Task {
-                var dated = media
-                for i in dated.indices {
-                    if Task.isCancelled { break }
-                    if dated[i].captured == nil {
-                        dated[i].captured = try? await Media.clip(dated[i].url).captured
-                    }
-                    progress = Double(i + 1) / Double(dated.count)
-                }
-                operation = nil
-                guard !Task.isCancelled else { return }
-                edit(focus: 0) { $0.order = order; $0.arrange(order.sorted(dated)) }
-            }
-        } else {
-            edit(focus: 0) { $0.order = order; $0.arrange(order.sorted(media)) }
+        let apply: (inout Project) -> Void = { project in
+            project.order = order
+            project.arrange(order.sorted(project.media))
         }
+        if order == .oldest || order == .newest { withDates(focus: 0, apply) }
+        else { edit(focus: 0, apply) }
     }
 
     func importFiles(music: Bool = false, folder: Bool = false) {
@@ -253,21 +297,27 @@ final class Editor: ObservableObject {
         if !folder { panel.allowedContentTypes = music ? [.audio] : [.image, .movie] }
         panel.prompt = "Hinzufügen"
         guard panel.runModal() == .OK else { return }
-        add(panel.urls, music: music)
+        add(panel.urls, as: music ? .music : .visual)
     }
-    func add(_ urls: [URL], music: Bool) {
+
+    enum ImportKind { case visual, music, automatic }
+
+    func add(_ urls: [URL], as kind: ImportKind) {
         guard !busy else { return }
         pause()
         progress = 0
-        operation = music ? "Musik wird geladen" : "Medien werden eingelesen"
+        operation = kind == .music ? "Musik wird geladen" : "Medien werden eingelesen"
         worker = Task {
-            let files = music ? urls : await Task.detached { Media.files(urls) }.value
+            let files = kind == .music ? urls : await Task.detached { Media.files(urls) }.value
             var clips: [Clip] = [], tracks: [Song] = [], bad: [String] = []
             for (i, url) in files.enumerated() {
                 if Task.isCancelled { break }
                 do {
-                    if music { tracks.append(try await Media.song(url)) }
-                    else { clips.append(try await Media.clip(url)) }
+                    if kind == .music || (kind == .automatic && Media.isAudio(url)) {
+                        tracks.append(try await Media.song(url))
+                    } else {
+                        clips.append(try await Media.clip(url))
+                    }
                 } catch { bad.append(url.lastPathComponent) }
                 if i % 10 == 0 { progress = Double(i + 1) / Double(files.count) }
             }
@@ -275,20 +325,19 @@ final class Editor: ObservableObject {
             guard !Task.isCancelled else { return }
             if files.isEmpty { message = "Keine unterstützten Medien gefunden." }
             if !bad.isEmpty { message = "\(bad.count) Dateien übersprungen.\n" + bad.prefix(6).joined(separator: "\n") }
-            if !tracks.isEmpty {
-                edit { $0.music += tracks }
-                tab = .music
-            }
-            if !clips.isEmpty {
-                let order = project.order ?? .manual
+            guard !tracks.isEmpty || !clips.isEmpty else { return }
+            let order = project.order ?? .manual
+            let focus = clips.isEmpty ? selection : (order == .manual ? project.slides.count : 0)
+            edit(focus: focus) { project in
+                project.music += tracks
+                guard !clips.isEmpty else { return }
                 if order == .manual {
-                    let slides = Layout.plan(clips, project.settings)
-                    edit(focus: project.slides.count) { $0.slides += slides }
+                    project.slides += Layout.plan(clips, project.settings)
                 } else {
-                    edit(focus: 0) { $0.arrange(order.sorted($0.media + clips)) }
+                    project.arrange(order.sorted(project.media + clips))
                 }
-                tab = .film
             }
+            tab = clips.isEmpty ? .music : .film
         }
     }
 

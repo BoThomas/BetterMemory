@@ -12,6 +12,14 @@ enum Media {
     static func isMovie(_ url: URL) -> Bool {
         movies.contains(url.pathExtension.lowercased()) || UTType(filenameExtension: url.pathExtension)?.conforms(to: .movie) == true
     }
+    static func isAudio(_ url: URL) -> Bool {
+        ["mp3", "m4a", "aac", "wav", "aiff", "aif", "flac", "caf"].contains(url.pathExtension.lowercased())
+            || UTType(filenameExtension: url.pathExtension)?.conforms(to: .audio) == true
+    }
+    static func isVisual(_ url: URL) -> Bool {
+        images.contains(url.pathExtension.lowercased()) || isMovie(url)
+            || UTType(filenameExtension: url.pathExtension)?.conforms(to: .image) == true
+    }
     static func files(_ roots: [URL]) -> [URL] {
         let fm = FileManager.default
         var result: [URL] = []
@@ -21,8 +29,7 @@ enum Media {
                                                 options: [.skipsHiddenFiles, .skipsPackageDescendants]) else { continue }
                 var files: [URL] = []
                 for case let file as URL in walker {
-                    guard images.contains(file.pathExtension.lowercased()) || isMovie(file) ||
-                          UTType(filenameExtension: file.pathExtension)?.conforms(to: .image) == true,
+                    guard isVisual(file),
                           (try? file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else { continue }
                     files.append(file)
                 }

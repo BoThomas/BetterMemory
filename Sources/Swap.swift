@@ -39,7 +39,19 @@ final class SwapView: NSView, NSDraggingSource {
     var name = ""
     var source: SwapItem?
     private var start: NSPoint?
-    private var highlight: CGRect? { didSet { needsDisplay = true } }
+    enum Action: Equatable {
+        case swap(SwapItem), add(UUID), full
+    }
+    struct Destination {
+        let source: SwapItem
+        let action: Action
+        let rect: CGRect
+        var valid: Bool {
+            if case .full = action { return false }
+            return true
+        }
+    }
+    private var highlight: Destination? { didSet { needsDisplay = true } }
     override var isFlipped: Bool { true }
     override var isOpaque: Bool { false }
 
@@ -83,7 +95,7 @@ final class SwapView: NSView, NSDraggingSource {
         let payload = NSPasteboardItem()
         payload.setString(item.id.uuidString, forType: Self.type)
         let drag = NSDraggingItem(pasteboardWriter: payload)
-        let label = (item.isSlide ? name : String(name.prefix(24))) + "  ↔"
+        let label = item.isSlide ? name : String(name.prefix(24))
         let text = NSAttributedString(string: label, attributes: [
             .font: NSFont.systemFont(ofSize: 12, weight: .semibold), .foregroundColor: NSColor.white
         ])
@@ -120,30 +132,58 @@ final class SwapView: NSView, NSDraggingSource {
         }
         return nil
     }
-    private func destination(_ info: NSDraggingInfo) -> (SwapItem, SwapItem, CGRect)? {
-        guard let sender = info.draggingSource as? SwapView, sender.editor === editor,
-              let source = sender.source, let (target, rect) = target(for: source, at: convert(info.draggingLocation, from: nil))
-        else { return nil }
-        return (source, target, rect)
+    func destination(for source: SwapItem, at point: NSPoint, modifiers: NSEvent.ModifierFlags) -> Destination? {
+        guard bounds.contains(point) else { return nil }
+        if case .clip(let id) = source, let thumbnail, modifiers.contains(.control) {
+            guard let editor, thumbnail.intro == nil, !thumbnail.clips.contains(where: { $0.id == id }) else { return nil }
+            let free = thumbnail.clips.count < editor.project.settings.maximum
+            return Destination(source: source, action: free ? .add(thumbnail.id) : .full, rect: bounds)
+        }
+        guard let (target, rect) = target(for: source, at: point) else { return nil }
+        return Destination(source: source, action: .swap(target), rect: rect)
     }
+
+    private func destination(_ info: NSDraggingInfo) -> Destination? {
+        guard let sender = info.draggingSource as? SwapView, sender.editor === editor,
+              let source = sender.source else { return nil }
+        return destination(for: source, at: convert(info.draggingLocation, from: nil), modifiers: NSEvent.modifierFlags)
+    }
+    override func wantsPeriodicDraggingUpdates() -> Bool { true }
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { draggingUpdated(sender) }
     override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
         if thumbnail != nil, let event = NSApp.currentEvent { _ = autoscroll(with: event) }
-        highlight = destination(sender)?.2
-        return highlight == nil ? [] : .move
+        highlight = destination(sender)
+        return highlight?.valid == true ? .move : []
     }
+    override func draggingEnded(_ sender: NSDraggingInfo) { highlight = nil }
     override func draggingExited(_ sender: NSDraggingInfo?) { highlight = nil }
-    override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool { destination(sender) != nil }
+    override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool { destination(sender)?.valid == true }
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
         defer { highlight = nil }
-        guard let (from, to, _) = destination(sender), let editor else { return false }
-        return editor.exchange(from, to)
+        guard let drop = destination(sender), let editor else { return false }
+        switch drop.action {
+        case .swap(let to): return editor.exchange(drop.source, to)
+        case .add(let target): return editor.move(drop.source.id, into: target)
+        case .full: return false
+        }
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        guard let rect = highlight ?? (source != nil ? bounds : nil) else { return }
+        guard let rect = highlight?.rect ?? (source != nil ? bounds : nil) else { return }
         let frame = NSBezierPath(roundedRect: rect.insetBy(dx: 2, dy: 2), xRadius: 5, yRadius: 5)
-        let color = NSColor(srgbRed: 1, green: 0.74, blue: 0.4, alpha: 1)
+        let color: NSColor
+        let text: String
+        switch highlight?.action {
+        case .add:
+            text = "+  Hinzufügen"
+            color = NSColor(srgbRed: 0.55, green: 0.93, blue: 0.75, alpha: 1)
+        case .full:
+            text = "Slide voll"
+            color = NSColor(srgbRed: 1, green: 0.54, blue: 0.48, alpha: 1)
+        default:
+            text = rect.width > 98 ? "↔  Tauschen" : "↔"
+            color = NSColor(srgbRed: 1, green: 0.74, blue: 0.4, alpha: 1)
+        }
         NSColor.black.withAlphaComponent(0.35).setFill()
         frame.fill()
         frame.lineWidth = 3
@@ -153,7 +193,7 @@ final class SwapView: NSView, NSDraggingSource {
         } else { color.setStroke() }
         frame.stroke()
         guard highlight != nil else { return }
-        let label = NSAttributedString(string: rect.width > 98 ? "↔  Tauschen" : "↔",
+        let label = NSAttributedString(string: text,
             attributes: [.font: NSFont.systemFont(ofSize: 12, weight: .bold), .foregroundColor: NSColor.black])
         let size = label.size()
         let box = CGRect(x: rect.midX - size.width / 2, y: rect.midY - size.height / 2, width: size.width, height: size.height)

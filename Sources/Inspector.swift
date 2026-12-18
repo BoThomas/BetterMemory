@@ -45,8 +45,12 @@ struct IntroOptions: View {
             if !enabled { editor.tab = .film }
         })).toggleStyle(.switch).controlSize(.small)
         if editor.project.intro != nil {
-            TextField("Filmtitel", text: field(\.text), axis: .vertical)
-                .textFieldStyle(.roundedBorder).lineLimit(1...5)
+            TextEditor(text: field(\.text))
+                .font(.body).scrollContentBackground(.hidden).padding(6)
+                .frame(height: 76)
+                .background(Color.desk, in: RoundedRectangle(cornerRadius: 7))
+                .overlay { RoundedRectangle(cornerRadius: 7).strokeBorder(.white.opacity(0.16)) }
+                .accessibilityLabel("Filmtitel")
             Toggle("Erstes Bild als Hintergrund", isOn: field(\.photo))
             Seconds(name: "Titeldauer", value: field(\.duration), range: 0.5...120, step: 0.5)
         }
@@ -64,16 +68,7 @@ struct FilmOptions: View {
 
     func count(_ lower: Bool) -> Binding<Int> {
         Binding(get: { lower ? editor.project.settings.minimum : editor.project.settings.maximum }, set: { v in
-            editor.edit(focus: 0) { project in
-                if lower {
-                    project.settings.minimum = v
-                    project.settings.maximum = max(v, project.settings.maximum)
-                } else {
-                    project.settings.maximum = v
-                    project.settings.minimum = min(v, project.settings.minimum)
-                }
-                project.arrange(project.media)
-            }
+            editor.setCount(v, minimum: lower)
         })
     }
 
@@ -85,6 +80,10 @@ struct FilmOptions: View {
         if editor.project.order == .random {
             Button("Noch einmal mischen") { editor.sort(.random) }
         }
+        Toggle("Monatswechsel einblenden", isOn: Binding(
+            get: { editor.project.showMonths == true }, set: editor.displayMonths
+        )).toggleStyle(.switch).controlSize(.small)
+            .help("Monat und Jahr zu Beginn und bei jedem Monatswechsel oben rechts zeigen")
         IntroOptions(editor: editor)
         Divider()
         SectionTitle("Medien pro Slide")
@@ -98,7 +97,7 @@ struct FilmOptions: View {
         }
         Text("Änderungen gruppieren den Film neu. Für eine feste Anzahl wähle zweimal denselben Wert.")
             .font(.callout).foregroundStyle(.secondary)
-        Button { editor.edit(focus: 0) { $0.arrange($0.media, shuffleLayouts: true) } } label: {
+        Button { editor.rearrange() } label: {
             Label("Neu anordnen", systemImage: "rectangle.3.group")
                 .frame(maxWidth: .infinity)
         }.controlSize(.large)
@@ -175,11 +174,14 @@ struct SlideOptions: View {
                 Text(String(format: "%.1f s", slide.duration(editor.project.settings))).foregroundStyle(.secondary)
             }
             if slide.clips.count > 1 {
-                Button {
-                    editor.edit { $0.slides[editor.selection].layout = (slide.layout % slide.options.count + 1) % slide.options.count }
-                } label: {
-                    Label("Layout wechseln", systemImage: "rectangle.split.2x2").frame(maxWidth: .infinity)
-                }.controlSize(.large)
+                HStack {
+                    Button {
+                        editor.edit { $0.slides[editor.selection].layout = (slide.layout % slide.options.count + 1) % slide.options.count }
+                    } label: { Label("Layout wechseln", systemImage: "rectangle.split.2x2") }
+                    Button("Autolayout") {
+                        editor.edit { $0.slides[editor.selection].autoLayout() }
+                    }.help("Layout mit dem geringsten Bildbeschnitt wählen")
+                }
             }
             ForEach(slide.clips) { clip in
                 let selected = clip.id == (editor.selectedClip ?? slide.clips.first?.id)
@@ -198,7 +200,7 @@ struct SlideOptions: View {
                 VideoOptions(editor: editor, clip: clip)
             }
             Divider()
-            Text("Ziehe ein Bild auf ein anderes in der Vorschau oder direkt auf das Zielbild im Filmstreifen.")
+            Text("Zum Tauschen ein Bild auf ein anderes ziehen. Halte beim Ziehen auf eine andere Slide ⌃ Ctrl, um das Bild dort hinzuzufügen.")
                 .font(.callout).foregroundStyle(.secondary)
         } else { Text("Wähle zuerst deine Medien.") }
     }

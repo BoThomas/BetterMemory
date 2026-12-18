@@ -80,6 +80,11 @@ struct Slide: Codable, Identifiable, Equatable {
         return clips.filter(\.video).map { $0.seconds(settings) }.max() ?? settings.still
     }
     var options: [Arrangement] { Layout.options(clips) }
+    mutating func autoLayout() {
+        let choices = options
+        layout = choices.indices.min { choices[$0].loss < choices[$1].loss } ?? 0
+    }
+
     var frames: [CGRect] {
         if clips.isEmpty { return [] }
         let options = self.options
@@ -96,8 +101,32 @@ struct Project: Codable, Equatable {
     var videoAudio: Bool? = true
     var normalize: Bool? = true
     var duck: Double? = 0.25
+    var showMonths: Bool?
     var intro: Intro? { slides.first?.intro }
     var hasSound: Bool { !music.isEmpty || (videoAudio == true && media.contains(where: \.video)) }
+
+    // A manually edited collage can contain more than one change of month.
+    // Label each new month on that slide without regrouping the user's photos.
+    func monthLabels() -> [Int: [String]] {
+        guard showMonths == true else { return [:] }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "de_DE")
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.dateFormat = "MMMM yyyy"
+        var previous: String?
+        var labels: [Int: [String]] = [:]
+        for (index, slide) in slides.enumerated() {
+            for clip in slide.clips {
+                guard let date = clip.captured else { continue }
+                let month = formatter.string(from: date)
+                if previous != month && labels[index]?.contains(month) != true {
+                    labels[index, default: []].append(month)
+                }
+                previous = month
+            }
+        }
+        return labels
+    }
 
     mutating func setIntro(_ value: Intro?) {
         if intro != nil {
@@ -117,9 +146,26 @@ struct Project: Codable, Equatable {
 
     mutating func remove(_ id: UUID) {
         guard let index = slides.firstIndex(where: { $0.clips.contains { $0.id == id } }) else { return }
+        remove(id, at: index)
+    }
+
+    private mutating func remove(_ id: UUID, at index: Int) {
         slides[index].clips.removeAll { $0.id == id }
-        slides[index].layout = 0
         if slides[index].clips.isEmpty { slides.remove(at: index) }
+        else { slides[index].autoLayout() }
+    }
+
+    // Append first, then remove the source. Its slide may disappear and shift the destination.
+    mutating func move(_ clipID: UUID, into slideID: UUID) -> Int? {
+        guard let to = slides.firstIndex(where: { $0.id == slideID }),
+              slides[to].intro == nil, slides[to].clips.count < settings.maximum,
+              let from = slides.firstIndex(where: { $0.clips.contains { $0.id == clipID } }),
+              from != to, let clip = slides[from].clips.first(where: { $0.id == clipID }) else { return nil }
+        order = .manual
+        slides[to].clips.append(clip)
+        slides[to].autoLayout()
+        remove(clipID, at: from)
+        return slides.firstIndex { $0.id == slideID }
     }
 
     mutating func swap(_ a: UUID, _ b: UUID) {
@@ -138,6 +184,8 @@ struct Project: Codable, Equatable {
         let tmp = slides[i].clips[x]
         slides[i].clips[x] = slides[j].clips[y]
         slides[j].clips[y] = tmp
+        slides[i].autoLayout()
+        if i != j { slides[j].autoLayout() }
     }
 
     static func read(_ url: URL) throws -> Project {
