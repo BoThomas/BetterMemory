@@ -1,5 +1,7 @@
 import AVFoundation
 import CoreImage
+import AppKit
+import CoreText
 
 private final class VideoStream {
     let reader: AVAssetReader
@@ -54,6 +56,7 @@ final class Renderer {
     let bounds: CGRect
     let context = CIContext(options: [.cacheIntermediates: false, .workingColorSpace: CGColorSpace(name: CGColorSpace.sRGB)!])
     let color = CGColorSpace(name: CGColorSpace.sRGB)!
+    private var titleImage: CIImage?
     private var streams: [UUID: VideoStream] = [:]
     private var photos: [UUID: CIImage] = [:]
     private var frames: [Int: [CGRect]] = [:]
@@ -64,8 +67,55 @@ final class Renderer {
         bounds = CGRect(x: 0, y: 0, width: width, height: width * 9 / 16)
     }
 
+    private func title(_ intro: Intro) async throws -> CIImage {
+        if let titleImage { return titleImage }
+        let background: CIImage
+        if intro.photo, let first = project.media.first(where: { !$0.video }) ?? project.media.first {
+            let photo = try await Media.thumbnail(first, size: Int(bounds.width * 1.4))
+            let image = CIImage(cgImage: photo)
+            let scale = max(bounds.width / image.extent.width, bounds.height / image.extent.height)
+            let fill = image.transformed(by: CGAffineTransform(a: scale, b: 0, c: 0, d: scale,
+                tx: bounds.midX - image.extent.midX * scale, ty: bounds.midY - image.extent.midY * scale))
+            background = CIImage(color: CIColor(red: 0.02, green: 0.025, blue: 0.04, alpha: 0.52))
+                .composited(over: fill).cropped(to: bounds)
+        } else {
+            background = CIImage(color: CIColor(red: 0.065, green: 0.071, blue: 0.093)).cropped(to: bounds)
+        }
+        guard let ctx = CGContext(data: nil, width: Int(bounds.width), height: Int(bounds.height),
+                                  bitsPerComponent: 8, bytesPerRow: 0, space: color,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { throw Problem("Titelfolie kann nicht gezeichnet werden.") }
+        let style = NSMutableParagraphStyle()
+        style.alignment = .center
+        style.lineBreakMode = .byWordWrapping
+        let width = bounds.width * 0.84
+        var size = bounds.height * 0.115
+        while size > 1 {
+            let attributed = NSAttributedString(string: intro.text, attributes: [
+                .font: NSFont.systemFont(ofSize: size, weight: .semibold),
+                .foregroundColor: NSColor.white, .paragraphStyle: style, .kern: -size * 0.025
+            ])
+            let setter = CTFramesetterCreateWithAttributedString(attributed)
+            let fit = CTFramesetterSuggestFrameSizeWithConstraints(setter, CFRange(), nil,
+                CGSize(width: width, height: .greatestFiniteMagnitude), nil)
+            if fit.height < bounds.height * 0.75 {
+                let box = CGRect(x: bounds.midX - width/2, y: bounds.midY - ceil(fit.height)/2 - 2,
+                                 width: width, height: ceil(fit.height) + 4)
+                let frame = CTFramesetterCreateFrame(setter, CFRange(), CGPath(rect: box, transform: nil), nil)
+                CTFrameDraw(frame, ctx)
+                break
+            }
+            size *= 0.88
+        }
+        guard let overlay = ctx.makeImage() else { throw Problem("Titelfolie fehlt.") }
+        let result = CIImage(cgImage: overlay).composited(over: background)
+        titleImage = result
+        return result
+    }
+
     private func renderSlide(_ index: Int, elapsed: Double) async throws -> CIImage {
         let slide = project.slides[index], settings = project.settings
+        if let intro = slide.intro { return try await title(intro) }
         let progress = min(1, max(0, elapsed / timeline.entries[index].duration))
         let scale = bounds.width / 16
         if frames[index] == nil { frames[index] = slide.frames }

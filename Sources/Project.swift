@@ -13,6 +13,7 @@ struct Clip: Codable, Identifiable, Equatable {
     var duration: Double? = nil
     var start = 0.0
     var length: Double? = nil
+    var captured: Date?
     var video: Bool { duration != nil }
     func seconds(_ settings: Settings) -> Double {
         guard let duration else { return settings.still }
@@ -24,6 +25,38 @@ struct Song: Codable, Identifiable, Equatable {
     var id = UUID()
     var url: URL
     var duration: Double
+    var trimStart: Double?
+    var trimEnd: Double?
+    var playable: Double { duration - (trimStart ?? 0) - (trimEnd ?? 0) }
+}
+
+enum MediaOrder: String, Codable, CaseIterable {
+    case oldest = "Älteste zuerst"
+    case newest = "Neueste zuerst"
+    case name = "Dateiname A–Z"
+    case reverseName = "Dateiname Z–A"
+    case random = "Zufällig"
+    case manual = "Manuell"
+
+    func sorted(_ clips: [Clip]) -> [Clip] {
+        if self == .manual { return clips }
+        if self == .random { return clips.shuffled() }
+        return clips.sorted { a, b in
+            if (self == .oldest || self == .newest), a.captured != b.captured {
+                guard let x = a.captured else { return false }
+                guard let y = b.captured else { return true }
+                return self == .oldest ? x < y : x > y
+            }
+            let order = a.url.lastPathComponent.localizedStandardCompare(b.url.lastPathComponent)
+            return order == (self == .reverseName || self == .newest ? .orderedDescending : .orderedAscending)
+        }
+    }
+}
+
+struct Intro: Codable, Equatable {
+    var text = "Mein Film"
+    var photo = true
+    var duration = 3.0
 }
 
 struct Settings: Codable, Equatable {
@@ -41,11 +74,14 @@ struct Slide: Codable, Identifiable, Equatable {
     var id = UUID()
     var clips: [Clip]
     var layout = 0
+    var intro: Intro?
     func duration(_ settings: Settings) -> Double {
-        clips.filter(\.video).map { $0.seconds(settings) }.max() ?? settings.still
+        if let intro { return intro.duration }
+        return clips.filter(\.video).map { $0.seconds(settings) }.max() ?? settings.still
     }
     var options: [Arrangement] { Layout.options(clips) }
     var frames: [CGRect] {
+        if clips.isEmpty { return [] }
         let options = self.options
         return options[layout % options.count].rects
     }
@@ -56,11 +92,27 @@ struct Project: Codable, Equatable {
     var settings = Settings()
     var slides: [Slide] = []
     var music: [Song] = []
+    var order: MediaOrder? = .oldest
+    var videoAudio: Bool? = true
+    var normalize: Bool? = true
+    var duck: Double? = 0.25
+    var intro: Intro? { slides.first?.intro }
+    var hasSound: Bool { !music.isEmpty || (videoAudio == true && media.contains(where: \.video)) }
+
+    mutating func setIntro(_ value: Intro?) {
+        if intro != nil {
+            if let value { slides[0].intro = value }
+            else { slides.removeFirst() }
+        } else if let value {
+            slides.insert(Slide(clips: [], intro: value), at: 0)
+        }
+    }
     var media: [Clip] { slides.flatMap(\.clips) }
 
     mutating func arrange(_ clips: [Clip], shuffleLayouts: Bool = false) {
         if shuffleLayouts { settings.seed = (settings.seed + 1) % 10000 }
-        slides = Layout.plan(clips, settings)
+        let prefix = slides.prefix(while: { $0.intro != nil })
+        slides = Array(prefix) + Layout.plan(clips, settings)
     }
 
     mutating func remove(_ id: UUID) {
@@ -73,6 +125,8 @@ struct Project: Codable, Equatable {
     mutating func swap(_ a: UUID, _ b: UUID) {
         if let i = slides.firstIndex(where: { $0.id == a }),
            let j = slides.firstIndex(where: { $0.id == b }) {
+            guard slides[i].intro == nil, slides[j].intro == nil else { return }
+            order = .manual
             slides.swapAt(i, j)
             return
         }
@@ -80,6 +134,7 @@ struct Project: Codable, Equatable {
               let j = slides.firstIndex(where: { $0.clips.contains { $0.id == b } }),
               let x = slides[i].clips.firstIndex(where: { $0.id == a }),
               let y = slides[j].clips.firstIndex(where: { $0.id == b }) else { return }
+        order = .manual
         let tmp = slides[i].clips[x]
         slides[i].clips[x] = slides[j].clips[y]
         slides[j].clips[y] = tmp
@@ -94,11 +149,18 @@ struct Project: Codable, Equatable {
               (0.5...120).contains(s.still), (0.1...3600).contains(s.video),
               (0...3).contains(s.dissolve), (0...0.2).contains(s.zoom),
               (0...0.02).contains(s.gap), (0...10000).contains(s.seed),
-              p.slides.allSatisfy({ (1...4).contains($0.clips.count) && $0.layout >= 0 }),
+              (0...1).contains(p.duck ?? 0.25),
+              p.slides.enumerated().allSatisfy({ i, slide in
+                  if let intro = slide.intro {
+                      return i == 0 && slide.clips.isEmpty && (0.5...120).contains(intro.duration)
+                  }
+                  return (1...4).contains(slide.clips.count) && slide.layout >= 0
+              }),
               p.media.allSatisfy({ c in
                   c.url.isFileURL && c.aspect > 0 && c.aspect < 10000 && c.start >= 0 &&
                   (c.duration.map { $0 > c.start && $0 < 864000 } ?? true) && (c.length ?? 1) > 0
-              }), p.music.allSatisfy({ $0.url.isFileURL && $0.duration >= 0.1 && $0.duration < 864000 })
+              }), p.music.allSatisfy({ $0.url.isFileURL && $0.duration >= 0.1 && $0.duration < 864000 &&
+                  ($0.trimStart ?? 0) >= 0 && ($0.trimEnd ?? 0) >= 0 && $0.playable >= 0.09999 })
         else { throw Problem("Das Projekt enthält ungültige Daten oder benötigt eine neuere Version.") }
         return p
     }

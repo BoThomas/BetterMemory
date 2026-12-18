@@ -25,6 +25,34 @@ struct Seconds: View {
     }
 }
 
+struct IntroOptions: View {
+    @ObservedObject var editor: Editor
+
+    func field<T>(_ path: WritableKeyPath<Intro, T>) -> Binding<T> {
+        Binding(get: { (editor.project.intro ?? Intro())[keyPath: path] }, set: { value in
+            editor.edit(String(describing: path), focus: 0) { project in
+                guard var intro = project.intro else { return }
+                intro[keyPath: path] = value
+                intro.duration = min(120, max(0.5, intro.duration))
+                project.setIntro(intro)
+            }
+        })
+    }
+
+    var body: some View {
+        Toggle("Titelfolie", isOn: Binding(get: { editor.project.intro != nil }, set: { enabled in
+            editor.edit(focus: 0) { $0.setIntro(enabled ? Intro() : nil) }
+            if !enabled { editor.tab = .film }
+        })).toggleStyle(.switch).controlSize(.small)
+        if editor.project.intro != nil {
+            TextField("Filmtitel", text: field(\.text), axis: .vertical)
+                .textFieldStyle(.roundedBorder).lineLimit(1...5)
+            Toggle("Erstes Bild als Hintergrund", isOn: field(\.photo))
+            Seconds(name: "Titeldauer", value: field(\.duration), range: 0.5...120, step: 0.5)
+        }
+    }
+}
+
 struct FilmOptions: View {
     @ObservedObject var editor: Editor
 
@@ -50,6 +78,15 @@ struct FilmOptions: View {
     }
 
     var body: some View {
+        SectionTitle("Reihenfolge")
+        Picker("Sortieren", selection: Binding(get: { editor.project.order ?? .manual }, set: editor.sort)) {
+            ForEach(MediaOrder.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+        }.labelsHidden().frame(maxWidth: .infinity)
+        if editor.project.order == .random {
+            Button("Noch einmal mischen") { editor.sort(.random) }
+        }
+        IntroOptions(editor: editor)
+        Divider()
         SectionTitle("Medien pro Slide")
         ForEach([true, false], id: \.self) { lower in
             HStack {
@@ -129,7 +166,9 @@ struct VideoOptions: View {
 struct SlideOptions: View {
     @ObservedObject var editor: Editor
     var body: some View {
-        if let slide = editor.slide {
+        if editor.slide?.intro != nil {
+            IntroOptions(editor: editor)
+        } else if let slide = editor.slide {
             HStack {
                 SectionTitle("Slide \(editor.selection + 1)")
                 Spacer()
@@ -145,22 +184,66 @@ struct SlideOptions: View {
             ForEach(slide.clips) { clip in
                 let selected = clip.id == (editor.selectedClip ?? slide.clips.first?.id)
                 HStack(spacing: 8) {
-                    Thumbnail(clip: clip).frame(width: 48, height: 44).clipShape(RoundedRectangle(cornerRadius: 4))
-                    Text(clip.url.lastPathComponent).lineLimit(1).truncationMode(.middle).help(clip.url.path)
-                    Spacer(minLength: 0)
-                    Button { editor.swap(clip.id, at: editor.selection) } label: { Image(systemName: "arrow.left.arrow.right") }
-                        .help("Mit einem anderen Bild oder Video tauschen")
+                    HStack {
+                        Image(systemName: "line.3.horizontal").foregroundStyle(.secondary)
+                        Thumbnail(clip: clip).frame(width: 48, height: 44).clipShape(RoundedRectangle(cornerRadius: 4))
+                        Text(clip.url.lastPathComponent).lineLimit(1).truncationMode(.middle)
+                        Spacer(minLength: 0)
+                    }.overlay { SwapSurface(editor: editor, item: .clip(clip.id), name: clip.url.lastPathComponent) }
                     Button { editor.edit { $0.remove(clip.id) } } label: { Image(systemName: "trash") }.help("Aus dem Film entfernen")
                 }.padding(7).background(selected ? Color.honey.opacity(0.13) : Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 8))
-                 .contentShape(Rectangle()).onTapGesture { editor.chooseClip(clip.id) }
+
             }
             if let clip = slide.clips.first(where: { $0.id == editor.selectedClip }) ?? slide.clips.first, clip.video {
                 VideoOptions(editor: editor, clip: clip)
             }
             Divider()
-            Text("Tauschen funktioniert auch zwischen Slides. Die Originaldateien bleiben erhalten.")
+            Text("Ziehe ein Bild auf ein anderes in der Vorschau oder direkt auf das Zielbild im Filmstreifen.")
                 .font(.callout).foregroundStyle(.secondary)
         } else { Text("Wähle zuerst deine Medien.") }
+    }
+}
+
+struct SongRow: View {
+    @ObservedObject var editor: Editor
+    let song: Song
+    let index: Int
+
+    func trim(_ key: WritableKeyPath<Song, Double?>) -> Binding<Double> {
+        Binding(get: { song[keyPath: key] ?? 0 }, set: { value in
+            editor.edit("\(song.id)\(key)") { project in
+                guard let i = project.music.firstIndex(where: { $0.id == song.id }) else { return }
+                let current = project.music[i]
+                let limit = current.playable + (current[keyPath: key] ?? 0) - 0.1
+                project.music[i][keyPath: key] = max(0, min(limit, value))
+            }
+        })
+    }
+    var body: some View {
+        VStack(spacing: 10) {
+            HStack(spacing: 6) {
+                Text("\(index+1)").monospacedDigit().foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(song.url.deletingPathExtension().lastPathComponent).lineLimit(2).help(song.url.path)
+                    Text("\(timestamp(song.playable)) von \(timestamp(song.duration))").font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 0)
+                Button { editor.edit { $0.music.swapAt(index, index-1) } } label: { Image(systemName: "chevron.up") }
+                    .disabled(index == 0).help("Nach oben")
+                Button { editor.edit { $0.music.swapAt(index, index+1) } } label: { Image(systemName: "chevron.down") }
+                    .disabled(index + 1 == editor.project.music.count).help("Nach unten")
+                Button { editor.edit { $0.music.remove(at: index) } } label: { Image(systemName: "xmark") }
+                    .help("Titel entfernen")
+            }.controlSize(.small)
+            DisclosureGroup("Titel kürzen") {
+                VStack(spacing: 8) {
+                    Seconds(name: "Vorne kürzen", value: trim(\.trimStart),
+                            range: 0...max(0, song.duration - (song.trimEnd ?? 0) - 0.1))
+                    Seconds(name: "Hinten kürzen", value: trim(\.trimEnd),
+                            range: 0...max(0, song.duration - (song.trimStart ?? 0) - 0.1))
+                }.padding(.top, 6)
+            }
+        }
     }
 }
 
@@ -171,25 +254,30 @@ struct MusicOptions: View {
         Button { editor.importFiles(music: true) } label: {
             Label("Musik hinzufügen", systemImage: "plus").frame(maxWidth: .infinity)
         }.controlSize(.large)
+        Text("Ziehe Audiodateien aus dem Finder ins Fenster. Die Liste wiederholt sich bis zum Filmende.")
+            .font(.callout).foregroundStyle(.secondary)
         ForEach(Array(editor.project.music.enumerated()), id: \.element.id) { index, song in
-            HStack(spacing: 7) {
-                Text("\(index+1)").monospacedDigit().foregroundStyle(.secondary)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(song.url.deletingPathExtension().lastPathComponent).lineLimit(2).help(song.url.path)
-                    Text(timestamp(song.duration)).font(.caption).foregroundStyle(.secondary)
-                }
-                Spacer(minLength: 0)
-                Button { editor.edit { $0.music.swapAt(index, index-1) } } label: { Image(systemName: "chevron.up") }
-                    .disabled(index == 0).help("Nach oben")
-                Button { editor.edit { $0.music.swapAt(index, index+1) } } label: { Image(systemName: "chevron.down") }
-                    .disabled(index + 1 == editor.project.music.count).help("Nach unten")
-                Button { editor.edit { $0.music.remove(at: index) } } label: { Image(systemName: "xmark") }
-                    .help("Titel entfernen")
-            }.controlSize(.small).padding(.vertical, 3)
+            SongRow(editor: editor, song: song, index: index)
             Divider()
         }
-        Label("Die Liste beginnt nach dem letzten Titel von vorn. Die Musik blendet am Filmende aus. Videoton bleibt stumm.", systemImage: "repeat")
-            .font(.callout).foregroundStyle(.secondary)
+        SectionTitle("Videoton")
+        Toggle("Originalton ein- und ausblenden", isOn: Binding(get: { editor.project.videoAudio == true }, set: { on in
+            editor.edit { $0.videoAudio = on }
+        })).toggleStyle(.switch).controlSize(.small)
+        if editor.project.videoAudio == true {
+            Toggle("Lautstärke angleichen", isOn: Binding(get: { editor.project.normalize != false }, set: { on in
+                editor.edit { $0.normalize = on }
+            }))
+            HStack {
+                Text("Musik bei Videoton")
+                Spacer()
+                Text(editor.project.duck ?? 0.25, format: .percent.precision(.fractionLength(0)))
+                    .monospacedDigit().foregroundStyle(.secondary)
+            }
+            Slider(value: Binding(get: { editor.project.duck ?? 0.25 }, set: { value in
+                editor.edit("duck") { $0.duck = value }
+            }), in: 0...1, step: 0.05)
+        }
     }
 }
 

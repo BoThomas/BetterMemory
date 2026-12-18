@@ -1,7 +1,40 @@
 import SwiftUI
 
+@MainActor
 final class Delegate: NSObject, NSApplicationDelegate {
+    weak var editor: Editor?
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        editor?.confirmClose() == false ? .terminateCancel : .terminateNow
+    }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+}
+
+// Forward window lifecycle events to SwiftUI, intercepting only the close decision.
+struct CloseGuard: NSViewRepresentable {
+    let editor: Editor
+    final class Proxy: NSObject, NSWindowDelegate {
+        var previous: NSWindowDelegate?
+        weak var editor: Editor?
+        override func responds(to selector: Selector!) -> Bool {
+            super.responds(to: selector) || previous?.responds(to: selector) == true
+        }
+        override func forwardingTarget(for selector: Selector!) -> Any? { previous }
+        func windowShouldClose(_ sender: NSWindow) -> Bool {
+            guard editor?.confirmClose() != false else { return false }
+            return previous?.windowShouldClose?(sender) ?? true
+        }
+    }
+    func makeCoordinator() -> Proxy { Proxy() }
+    func makeNSView(context: Context) -> NSView { NSView() }
+    func updateNSView(_ view: NSView, context: Context) {
+        let proxy = context.coordinator
+        proxy.editor = editor
+        DispatchQueue.main.async {
+            guard let window = view.window, window.delegate !== proxy else { return }
+            proxy.previous = window.delegate
+            window.delegate = proxy
+        }
+    }
 }
 
 @main
@@ -12,6 +45,8 @@ struct BetterMemory: App {
     var body: some Scene {
         Window("BetterMemory", id: "studio") {
             Studio(editor: editor)
+                .onAppear { delegate.editor = editor }
+                .background(CloseGuard(editor: editor))
                 .onOpenURL { editor.open(url: $0) }
                 .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
                     editor.persistDraft()
@@ -52,6 +87,7 @@ struct Studio: View {
             else { Workspace(editor: editor) }
         }
         .frame(minWidth: 940, minHeight: 640)
+        .dropDestination(for: URL.self) { urls, _ in editor.dropMusic(urls) }
         .preferredColorScheme(.dark)
         .tint(.honey)
         .navigationTitle(editor.empty ? "BetterMemory" : editor.title)
@@ -84,7 +120,7 @@ struct Studio: View {
                 Text(editor.operation ?? "").font(.headline)
                 ProgressView(value: editor.progress)
                 HStack {
-                    Text(editor.progress, format: .percent).monospacedDigit()
+                    Text(editor.progress, format: .percent.precision(.fractionLength(0))).monospacedDigit()
                     Spacer()
                     Button("Abbrechen") { editor.worker?.cancel() }.keyboardShortcut(.cancelAction)
                 }
@@ -112,8 +148,8 @@ struct ExportOptions: View {
                 Text("4K  ·  3840 × 2160").tag(3840)
             }.pickerStyle(.radioGroup)
             Text("MP4  ·  H.264  ·  30 fps  ·  \(timestamp(editor.timeline.duration))").foregroundStyle(.secondary)
-            if editor.project.music.isEmpty {
-                Label("Ohne Musik wird der Film stumm exportiert.", systemImage: "speaker.slash")
+            if !editor.project.hasSound {
+                Label("Dieser Film wird ohne Ton exportiert.", systemImage: "speaker.slash")
             }
             HStack {
                 Spacer()

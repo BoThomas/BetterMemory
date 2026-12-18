@@ -1,5 +1,6 @@
 import Foundation
 import AVFoundation
+import ImageIO
 
 @main
 struct Check {
@@ -12,7 +13,21 @@ struct Check {
             clips.append(try await Media.clip(url))
         }
         precondition(clips.count == 1000, "Files \(files.count) \(files.suffix(4))")
+        let exif: [CFString: Any] = [kCGImagePropertyExifDictionary: [
+            kCGImagePropertyExifDateTimeOriginal: "2020:03:04 15:10:11",
+            "OffsetTimeOriginal" as CFString: "+02:00"
+        ]]
+        let date = Media.photoDate(exif)
+        precondition(date == ISO8601DateFormatter().date(from: "2020-03-04T13:10:11Z"))
+        var oldest = clips[1], newest = clips[0]
+        oldest.captured = date
+        newest.captured = Date(timeIntervalSince1970: 1700000000)
+        precondition(MediaOrder.oldest.sorted([newest, oldest]) == [oldest, newest])
+        precondition(MediaOrder.newest.sorted([oldest, newest]) == [newest, oldest])
+        precondition(MediaOrder.name.sorted([oldest, newest]) == [newest, oldest])
+        precondition(MediaOrder.reverseName.sorted([newest, oldest]) == [oldest, newest])
         var project = Project()
+        precondition(project.order == .oldest)
         project.arrange(clips)
         precondition(project.media == clips)
         precondition(Set(project.slides.map { $0.clips.count }) == [1, 2, 3, 4])
@@ -86,5 +101,28 @@ struct Check {
         let after = try Data(contentsOf: silent)
         precondition(before == after)
         print("Passed silent export and failed overwrite checks")
+
+        let dir = folder.deletingLastPathComponent()
+        var clip = try await Media.clip(dir.appendingPathComponent("tone.mp4"))
+        clip.start = 0.4
+        clip.length = 1.8
+        var song = try await Media.song(dir.appendingPathComponent("bed.wav"))
+        song.trimStart = 0.3
+        song.trimEnd = 0.3
+        precondition(abs(song.playable - 1) < 0.001)
+        var mix = Project(settings: Settings(still: 1, dissolve: 0),
+                          slides: [Slide(clips: [clip]), Slide(clips: [clips[1]])], music: [song])
+        mix.setIntro(Intro(text: "Erinnerungen", photo: false, duration: 1))
+        mix.arrange(mix.media)
+        precondition(mix.slides.count == 3 && mix.intro != nil)
+        let saved = dir.appendingPathComponent("mixed.bettermemory")
+        try JSONEncoder().encode(mix).write(to: saved)
+        let roundTrip = try Project.read(saved)
+        precondition(roundTrip == mix)
+        for variant in ["mix", "solo", "raw"] {
+            if variant == "solo" { mix.music = [] }
+            if variant == "raw" { mix.normalize = false }
+            try await Movie.write(mix, to: dir.appendingPathComponent(variant + ".mp4"), width: 640) { _ in }
+        }
     }
 }

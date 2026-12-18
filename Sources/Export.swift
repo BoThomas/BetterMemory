@@ -36,7 +36,10 @@ enum Movie {
         var audio: AVAssetWriterInput?
         var reader: AVAssetReader?
         var output: AVAssetReaderAudioMixOutput?
-        if let (composition, mix) = try await soundtrack(p, duration: duration) {
+        let audioPlan = try await soundtrack(p, duration: duration)
+        defer { withExtendedLifetime(audioPlan) {} }
+        if let audioPlan {
+            let composition = audioPlan.composition
             let input = AVAssetWriterInput(mediaType: .audio, outputSettings: [
                 AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 44100,
                 AVNumberOfChannelsKey: 2, AVEncoderBitRateKey: 192000
@@ -46,7 +49,7 @@ enum Movie {
             let pcm = AVAssetReaderAudioMixOutput(audioTracks: tracks, audioSettings: [
                 AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: 44100, AVNumberOfChannelsKey: 2
             ])
-            pcm.audioMix = mix
+            pcm.audioMix = audioPlan.mix
             guard writer.canAdd(input), source.canAdd(pcm) else { throw Problem("Audioformat nicht unterstützt.") }
             writer.add(input)
             source.add(pcm)

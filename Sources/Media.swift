@@ -32,7 +32,22 @@ enum Media {
         return result
     }
 
+    static func photoDate(_ props: [CFString: Any]) -> Date? {
+        let exif = props[kCGImagePropertyExifDictionary] as? [CFString: Any]
+        let tiff = props[kCGImagePropertyTIFFDictionary] as? [CFString: Any]
+        guard let value = (exif?[kCGImagePropertyExifDateTimeOriginal] ??
+                           exif?[kCGImagePropertyExifDateTimeDigitized] ??
+                           tiff?[kCGImagePropertyTIFFDateTime]) as? String else { return nil }
+        let offset = exif?["OffsetTimeOriginal" as CFString] as? String ?? ""
+        let parser = DateFormatter()
+        parser.locale = Locale(identifier: "en_US_POSIX")
+        parser.dateFormat = "yyyy:MM:dd HH:mm:ss" + (offset.isEmpty ? "" : "XXXXX")
+        return parser.date(from: value + offset)
+    }
+
     static func clip(_ url: URL) async throws -> Clip {
+        let values = try? url.resourceValues(forKeys: [.creationDateKey, .contentModificationDateKey])
+        let fallback = values?.creationDate ?? values?.contentModificationDate
         if isMovie(url) {
             let asset = AVURLAsset(url: url)
             guard let track = try await asset.loadTracks(withMediaType: .video).first else {
@@ -44,7 +59,9 @@ enum Media {
             guard duration.isFinite, duration > 0, display.height != 0, display.width != 0 else {
                 throw Problem(url.lastPathComponent)
             }
-            return Clip(url: url, aspect: abs(display.width / display.height), duration: duration)
+            let item = try? await asset.load(.creationDate)
+            let captured = try? await item?.load(.dateValue)
+            return Clip(url: url, aspect: abs(display.width / display.height), duration: duration, captured: captured ?? fallback)
         }
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
               let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
@@ -53,7 +70,7 @@ enum Media {
             throw Problem(url.lastPathComponent)
         }
         let rotated = (props[kCGImagePropertyOrientation] as? Int ?? 1) >= 5
-        return Clip(url: url, aspect: rotated ? h / w : w / h)
+        return Clip(url: url, aspect: rotated ? h / w : w / h, captured: photoDate(props) ?? fallback)
     }
 
     static func song(_ url: URL) async throws -> Song {
@@ -88,43 +105,4 @@ enum Media {
         gen.requestedTimeToleranceBefore = secondsTime(0.06)
         return try await gen.image(at: secondsTime(clip.start)).image
     }
-}
-
-// One composition shared by the preview player and the export audio reader.
-func soundtrack(_ project: Project, duration: Double) async throws -> (AVComposition, AVAudioMix)? {
-    guard !project.music.isEmpty, duration > 0 else { return nil }
-    let composition = AVMutableComposition()
-    guard let target = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid)
-    else { throw Problem("Tonspur konnte nicht angelegt werden.") }
-    var cursor = CMTime.zero
-    let end = secondsTime(duration)
-    var sources: [(AVAsset, AVAssetTrack, CMTimeRange)] = []
-    for song in project.music {
-        try Task.checkCancellation()
-        let asset = AVURLAsset(url: song.url)
-        guard let track = try await asset.loadTracks(withMediaType: .audio).first else {
-            throw Problem("Musik fehlt – \(song.url.lastPathComponent)")
-        }
-        let range = try await track.load(.timeRange)
-        guard range.duration.seconds >= 0.1 else { throw Problem(song.url.lastPathComponent) }
-        sources.append((asset, track, range))
-        if CMTimeAdd(cursor, range.duration) >= end { break }
-        cursor = cursor + range.duration
-    }
-    cursor = .zero
-    var i = 0
-    while cursor < end {
-        try Task.checkCancellation()
-        let (_, source, range) = sources[i % sources.count]
-        let length = min(end - cursor, range.duration)
-        try target.insertTimeRange(CMTimeRange(start: range.start, duration: length), of: source, at: cursor)
-        cursor = cursor + length
-        i += 1
-    }
-    let mix = AVMutableAudioMix()
-    let parameters = AVMutableAudioMixInputParameters(track: target)
-    parameters.setVolumeRamp(fromStartVolume: 1, toEndVolume: 0,
-        timeRange: CMTimeRange(start: secondsTime(max(duration * 0.75, duration - 2)), end: end))
-    mix.inputParameters = [parameters]
-    return (composition, mix)
 }

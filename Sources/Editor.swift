@@ -11,6 +11,7 @@ final class Playback: ObservableObject {
     @Published var frame: CGImage?
     @Published var position = 0.0
     @Published var failure: String?
+    @Published var preparing = false
     var task: Task<Void, Never>?
     var player: AVPlayer?
 
@@ -19,6 +20,7 @@ final class Playback: ObservableObject {
         task = nil
         player?.pause()
         player = nil
+        preparing = false
     }
     func show(_ p: Project, time: Double, single: Int? = nil, moving: Bool = false,
               changed: @escaping (Int?) -> Void = { _ in }) {
@@ -26,15 +28,18 @@ final class Playback: ObservableObject {
         failure = nil
         position = time
         guard !p.slides.isEmpty else { frame = nil; return }
+        preparing = moving && p.hasSound
         task = Task {
             do {
                 if !moving { try await Task.sleep(nanoseconds: 35_000_000) }
                 let renderer = Renderer(p, width: moving ? 1024 : 1440)
                 let timeline = renderer.timeline
-                if moving, let (composition, mix) = try await soundtrack(p, duration: timeline.duration) {
+                let plan = moving ? try await soundtrack(p, duration: timeline.duration) : nil
+                defer { withExtendedLifetime(plan) {} }
+                if let plan {
                     try Task.checkCancellation()
-                    let item = AVPlayerItem(asset: composition)
-                    item.audioMix = mix
+                    let item = AVPlayerItem(asset: plan.composition)
+                    item.audioMix = plan.mix
                     let sound = AVPlayer(playerItem: item)
                     player = sound
                     await sound.seek(to: secondsTime(time), toleranceBefore: .zero, toleranceAfter: .zero)
@@ -46,6 +51,7 @@ final class Playback: ObservableObject {
                     try Task.checkCancellation()
                     let cg = try await renderer.preview(t, single: single)
                     try Task.checkCancellation()
+                    if preparing { preparing = false }
                     frame = cg
                     position = t
                     if !moving { return }
@@ -64,6 +70,7 @@ final class Playback: ObservableObject {
             } catch {
                 if !Task.isCancelled {
                     frame = nil
+                    preparing = false
                     failure = error.localizedDescription
                     changed(nil)
                 }
@@ -80,7 +87,6 @@ final class Editor: ObservableObject {
     @Published var selectedClip: UUID?
     @Published var tab: Panel = .film
     @Published var playing = false
-    @Published var pending: UUID?
     @Published var progress = 0.0
     @Published var operation: String?
     @Published var message: String?
@@ -108,7 +114,6 @@ final class Editor: ObservableObject {
     var canUndo: Bool { !history.isEmpty && !busy }
     var canRedo: Bool { !future.isEmpty && !busy }
     var slide: Slide? { project.slides.indices.contains(selection) ? project.slides[selection] : nil }
-    var swappingSlides: Bool { pending != nil && project.slides.contains { $0.id == pending } }
     var hasDraft: Bool { FileManager.default.fileExists(atPath: recovery.path) }
     var title: String { (file?.deletingPathExtension().lastPathComponent ?? "Unbenannt") + (dirty ? " •" : "") }
 
@@ -120,7 +125,6 @@ final class Editor: ObservableObject {
     func play() {
         guard !empty, !busy else { return }
         if playing { pause(); return }
-        pending = nil
         selectedClip = nil
         playing = true
         let t = preview.position >= timeline.duration - 0.03 ? 0 : preview.position
@@ -144,7 +148,6 @@ final class Editor: ObservableObject {
     }
 
     private func restore(_ p: Project, at index: Int) {
-        pending = nil
         project = p
         timeline = Timeline(p)
         dirty = p != saved
@@ -184,22 +187,62 @@ final class Editor: ObservableObject {
         history.append((project, selection))
         restore(next.0, at: next.1)
     }
-    func swap(_ id: UUID, at index: Int) {
-        pause()
-        if let source = pending {
-            pending = nil
-            if source != id { edit(focus: index) { $0.swap(source, id) } }
-        } else { pending = id }
+    func exchange(_ source: SwapItem, _ target: SwapItem) -> Bool {
+        guard !busy, source != target, source.isSlide == target.isSlide else { return false }
+        func locate(_ item: SwapItem) -> Int? {
+            project.slides.firstIndex { slide in
+                guard slide.intro == nil else { return false }
+                return item.isSlide ? slide.id == item.id : slide.clips.contains { $0.id == item.id }
+            }
+        }
+        guard locate(source) != nil, let index = locate(target) else { return false }
+        edit(focus: index) { $0.swap(source.id, target.id) }
+        selectedClip = source.isSlide ? nil : source.id
+        return true
     }
+
     func chooseClip(_ id: UUID) {
         pause()
-        if pending != nil && !swappingSlides { swap(id, at: selection) }
-        else { selectedClip = id; tab = .slide }
+        selectedClip = id
+        tab = .slide
     }
-    func chooseSlide(_ index: Int) {
-        if swappingSlides { swap(project.slides[index].id, at: index) }
-        else { select(index) }
+
+    func dropMusic(_ urls: [URL]) -> Bool {
+        let audio = urls.filter { url in
+            url.isFileURL && (UTType(filenameExtension: url.pathExtension)?.conforms(to: .audio) == true ||
+                ["mp3","m4a","aac","wav","aiff","aif","flac","caf"].contains(url.pathExtension.lowercased()))
+        }
+        guard !busy, !audio.isEmpty else { return false }
+        add(audio, music: true)
+        return true
     }
+
+    func sort(_ order: MediaOrder) {
+        guard order != .manual else { edit { $0.order = .manual }; return }
+        let media = project.media
+        if (order == .oldest || order == .newest) && media.contains(where: { $0.captured == nil }) {
+            // Old projects have no capture dates. Resolve them only when requested.
+            pause()
+            operation = "Aufnahmedaten werden gelesen"
+            progress = 0
+            worker = Task {
+                var dated = media
+                for i in dated.indices {
+                    if Task.isCancelled { break }
+                    if dated[i].captured == nil {
+                        dated[i].captured = try? await Media.clip(dated[i].url).captured
+                    }
+                    progress = Double(i + 1) / Double(dated.count)
+                }
+                operation = nil
+                guard !Task.isCancelled else { return }
+                edit(focus: 0) { $0.order = order; $0.arrange(order.sorted(dated)) }
+            }
+        } else {
+            edit(focus: 0) { $0.order = order; $0.arrange(order.sorted(media)) }
+        }
+    }
+
     func importFiles(music: Bool = false, folder: Bool = false) {
         guard !busy else { return }
         pause()
@@ -237,8 +280,13 @@ final class Editor: ObservableObject {
                 tab = .music
             }
             if !clips.isEmpty {
-                let slides = Layout.plan(clips, project.settings)
-                edit(focus: project.slides.count) { $0.slides += slides }
+                let order = project.order ?? .manual
+                if order == .manual {
+                    let slides = Layout.plan(clips, project.settings)
+                    edit(focus: project.slides.count) { $0.slides += slides }
+                } else {
+                    edit(focus: 0) { $0.arrange(order.sorted($0.media + clips)) }
+                }
                 tab = .film
             }
         }
@@ -276,6 +324,25 @@ final class Editor: ObservableObject {
             return true
         } catch { message = error.localizedDescription; return false }
     }
+    func confirmClose() -> Bool {
+        guard dirty else { return true }
+        pause()
+        let alert = NSAlert()
+        alert.messageText = "Änderungen an diesem Film sichern?"
+        alert.informativeText = "Beim Verwerfen gehen die ungesicherten Änderungen verloren."
+        for text in ["Sichern", "Abbrechen", "Verwerfen"] { alert.addButton(withTitle: text) }
+        alert.buttons[1].keyEquivalent = "\u{1b}"
+        switch alert.runModal() {
+        case .alertFirstButtonReturn: return save()
+        case .alertThirdButtonReturn:
+            autosave?.cancel()
+            dirty = false
+            if (try? Project.read(recovery)) == project { try? FileManager.default.removeItem(at: recovery) }
+            return true
+        default: return false
+        }
+    }
+
     func open(new: Bool = false, url: URL? = nil, draft: Bool = false) {
         guard !busy else { return }
         pause()
@@ -288,13 +355,7 @@ final class Editor: ObservableObject {
         }
         do {
             let loaded = try dest.map(Project.read) ?? Project()
-            if dirty {
-                let alert = NSAlert()
-                alert.messageText = "Änderungen an diesem Film sichern?"
-                for text in ["Sichern", "Abbrechen", "Verwerfen"] { alert.addButton(withTitle: text) }
-                let answer = alert.runModal()
-                if answer == .alertSecondButtonReturn || (answer == .alertFirstButtonReturn && !save()) { return }
-            }
+            guard confirmClose() else { return }
             history.removeAll()
             future.removeAll()
             group = nil
