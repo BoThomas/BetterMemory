@@ -375,17 +375,23 @@ struct Timeline {
     var entries: [Entry] = []
     var duration: Double { entries.last?.end ?? 0 }
     init(_ project: Project) {
-        for slide in project.slides {
-            let duration = slide.duration(project.settings)
-            let overlap = min(project.settings.dissolve, duration * 0.4, (entries.last?.duration ?? 0) * 0.4)
-            entries.append(Entry(start: (entries.last?.end ?? 0) - overlap, duration: duration, overlap: overlap))
-        }
         let fades = project.settings.transitions
-        if let last = entries.last, fades.picture > 0 {
-            // Keep the opening dissolve intact, including on very short final clips.
-            let available = last.duration - last.overlap
-            let tail = project.music.isEmpty ? 0 : min(fades.tail, available / 3)
-            ending = Ending(picture: min(fades.picture, available - tail), tail: tail)
+        for (index, slide) in project.slides.enumerated() {
+            var duration = slide.duration(project.settings)
+            let overlap = min(project.settings.dissolve, duration * 0.4, (entries.last?.duration ?? 0) * 0.4)
+            if index == project.slides.count - 1, fades.picture > 0 {
+                let tail = project.music.isEmpty ? 0 : fades.tail
+                // Extend only stills, keeping the incoming dissolve and all earlier cuts fixed.
+                if slide.intro == nil && !slide.clips.contains(where: \.video) {
+                    ending = Ending(picture: fades.picture, tail: tail)
+                    duration = max(duration, overlap + ending.total)
+                } else {
+                    let available = duration - overlap
+                    let limitedTail = min(tail, available / 3)
+                    ending = Ending(picture: min(fades.picture, available - limitedTail), tail: limitedTail)
+                }
+            }
+            entries.append(Entry(start: (entries.last?.end ?? 0) - overlap, duration: duration, overlap: overlap))
         }
     }
     func index(_ time: Double) -> Int {

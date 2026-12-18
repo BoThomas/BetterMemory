@@ -110,7 +110,8 @@ struct Check {
         let loaded = try Project.read(url)
         precondition(project == loaded)
         let timeline = Timeline(project)
-        precondition(abs(timeline.duration - 3.4) < 0.0001)
+        // The last photo needs 0.3 s of dissolve, 1.5 s of fade and 0.4 s of music.
+        precondition(abs(timeline.duration - 4.1) < 0.0001)
         let r = Renderer(project, width: 640)
         for t in [0.0, 1.5, 2.0, 1.8, 3.2] { print("Preview",t); _ = try await r.preview(t) }
         for width in [1920,3840] {
@@ -181,6 +182,24 @@ struct Check {
         finalVideo.slides = [Slide(clips: [clip])]
         finalVideo.settings.transitions = FadeSettings(crossfade: 0, picture: 0.6, tail: 0.3)
         try await Movie.write(finalVideo, to: dir.appendingPathComponent("finalVideo.mp4"), width: 640) { _ in }
+        finalVideo.settings.transitions = FadeSettings(picture: 8, tail: 2)
+        let limited = Timeline(finalVideo)
+        precondition(limited.duration == clip.length && abs(limited.ending.total - limited.duration) < 0.0001)
+
+        var extended = ending
+        extended.settings.still = 5
+        extended.slides.insert(Slide(clips: [clips[2]]), at: 0)
+        let original = Timeline(extended)
+        extended.settings.transitions = FadeSettings(crossfade: 1.2, picture: 8, tail: 2)
+        let longer = Timeline(extended)
+        precondition(longer.entries[1].start == original.entries[1].start)
+        precondition(longer.entries[1].overlap == 0.8 && longer.entries[1].duration == 10.8)
+        precondition(longer.duration == 15 && longer.ending.picture == 8 && longer.ending.tail == 2)
+        try await Movie.write(extended, to: dir.appendingPathComponent("extended.mp4"), width: 640) { _ in }
+        extended.music = []
+        precondition(Timeline(extended).ending.tail == 0 && Timeline(extended).duration == 13)
+        extended.settings.transitions.picture = 0
+        precondition(Timeline(extended).duration == original.duration)
         ending.settings.still = 0.5
         let short = Timeline(ending)
         precondition(short.ending.total <= short.duration)

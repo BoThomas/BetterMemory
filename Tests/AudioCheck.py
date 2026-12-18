@@ -69,3 +69,16 @@ assert amplitude(final_video, 880, 0.8) > 0.1
 assert amplitude(final_video, 880, 1.6) < 0.002
 assert amplitude(final_video, 440, 1.6) > 0.003
 print('Passed final video audio cutoff check')
+
+# A five-second photo is extended for an eight-second fade plus two seconds on black.
+extended = audio("extended")
+assert abs(len(extended) / 8000 - 15) < 0.05
+frames = subprocess.check_output([
+    "ffmpeg", "-v", "error", "-ss", "5", "-i", ".build/extended.mp4",
+    "-vf", "fps=1,scale=64:36", "-pix_fmt", "rgb24", "-f", "rawvideo", "-",
+])
+levels = [sum(frames[k:k + stride]) / stride for k in range(0, len(frames), stride)]
+assert len(levels) == 10 and levels[0] > 80 and levels[7] > 0.1
+assert all(a > b for a, b in zip(levels[:8], levels[1:9])) and max(levels[8:]) < 1
+assert max(amplitude(extended, hz, 14) for hz in [440, 660]) > 0.003
+print("Passed extended final photo and music tail check")

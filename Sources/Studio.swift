@@ -159,10 +159,12 @@ struct Filmstrip: View {
     @ObservedObject var editor: Editor
     var body: some View {
         let cover = editor.project.intro?.photo == true ? editor.project.media.first(where: { !$0.video }) ?? editor.project.media.first : nil
+        let slides = editor.project.slides
+        let entries = editor.timeline.entries
         ScrollViewReader { reader in
             ScrollView(.horizontal) {
                 LazyHStack(spacing: 0) {
-                    ForEach(Array(editor.project.slides.enumerated()), id: \.element.id) { index, slide in
+                    ForEach(Array(slides.enumerated()), id: \.element.id) { index, slide in
                         let highlight = editor.selection == index
                         VStack(spacing: 7) {
                             SlideThumb(slide: slide, cover: cover).frame(width: 128, height: 72)
@@ -182,7 +184,7 @@ struct Filmstrip: View {
                             HStack {
                                 Text(slide.intro == nil ? "\(index+1)" : "Titel").fontWeight(.semibold)
                                 Spacer()
-                                Text(String(format: "%.1f s", slide.duration(editor.project.settings)))
+                                Text(String(format: "%.1f s", entries[index].duration))
                             }.font(.caption.monospacedDigit()).foregroundStyle(highlight ? Color.honey : Color.secondary)
                         }.frame(width: 128).contentShape(Rectangle()).id(slide.id)
                         .onTapGesture { editor.select(index) }
@@ -198,7 +200,12 @@ struct Filmstrip: View {
             }
             .onChange(of: editor.selection) { _, value in
                 if editor.project.slides.indices.contains(value) {
-                    reader.scrollTo(editor.project.slides[value].id, anchor: .center)
+                    // A seek can cross hundreds of slides or jump straight to the ending.
+                    var transaction = Transaction(animation: nil)
+                    transaction.disablesAnimations = true
+                    withTransaction(transaction) {
+                        reader.scrollTo(editor.project.slides[value].id, anchor: .center)
+                    }
                 }
             }
         }.frame(height: 126)

@@ -3,7 +3,7 @@ import AVFoundation
 import UniformTypeIdentifiers
 
 enum Panel: String, CaseIterable {
-    case film = "Film", slide = "Slide", music = "Musik"
+    case film = "Film", slide = "Slide", music = "Musik", ending = "Ende"
 }
 
 @MainActor
@@ -14,6 +14,7 @@ final class Playback: ObservableObject {
     @Published var preparing = false
     var task: Task<Void, Never>?
     var player: AVPlayer?
+    private(set) var singleSlide: Int?
 
     func stop() {
         task?.cancel()
@@ -26,6 +27,7 @@ final class Playback: ObservableObject {
               changed: @escaping (Int?) -> Void = { _ in }) {
         stop()
         failure = nil
+        singleSlide = single
         position = time
         guard !p.slides.isEmpty else { frame = nil; return }
         preparing = moving && p.hasSound
@@ -134,8 +136,9 @@ final class Editor: ObservableObject {
             if let index { selection = index } else { pause() }
         }
     }
-    func seek(_ t: Double) {
-        guard !empty else { return }
+    func seek(_ seconds: Double) {
+        guard !empty, seconds.isFinite else { return }
+        let t = min(timeline.duration, max(0, seconds))
         pause()
         selection = timeline.index(t)
         selectedClip = nil
@@ -148,11 +151,20 @@ final class Editor: ObservableObject {
         preview.show(project, time: empty ? 0 : timeline.entries[selection].start, single: selection)
     }
 
-    private func restore(_ p: Project, at index: Int) {
+    func setFade(_ key: WritableKeyPath<FadeSettings, Double>, seconds: Double, maximum: Double) {
+        guard seconds.isFinite else { return }
+        let value = (min(maximum, max(0, seconds)) * 100).rounded() / 100
+        guard value != project.settings.transitions[keyPath: key] else { return }
+        edit(String(describing: key), fadeOnly: true) { $0.settings.transitions[keyPath: key] = value }
+    }
+
+    private func restore(_ p: Project, at index: Int, fadeOnly: Bool = false) {
         project = p
         timeline = Timeline(p)
         dirty = p != saved
-        select(index)
+        // The isolated slide preview never renders a fade. Keep it and its selection
+        // stable while dragging, even if the total movie duration is changing.
+        if !fadeOnly || preview.singleSlide != index { select(index) }
         autosave?.cancel()
         if dirty {
             autosave = Task {
@@ -162,7 +174,7 @@ final class Editor: ObservableObject {
         }
     }
 
-    func edit(_ key: String? = nil, focus: Int? = nil, _ body: (inout Project) -> Void) {
+    func edit(_ key: String? = nil, focus: Int? = nil, fadeOnly: Bool = false, _ body: (inout Project) -> Void) {
         guard !busy else { return }
         var copy = project
         body(&copy)
@@ -174,7 +186,7 @@ final class Editor: ObservableObject {
         group = key
         lastChange = Date()
         future.removeAll()
-        restore(copy, at: focus ?? selection)
+        restore(copy, at: focus ?? selection, fadeOnly: fadeOnly)
     }
     func undo() {
         guard canUndo, let previous = history.popLast() else { return }

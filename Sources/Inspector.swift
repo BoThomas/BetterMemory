@@ -30,15 +30,21 @@ struct FadeSeconds: View {
     let name: String
     let key: WritableKeyPath<FadeSettings, Double>
     let maximum: Double
+    var slider = false
 
     var body: some View {
-        Seconds(name: name, value: Binding(
+        let value = Binding(
             get: { editor.project.settings.transitions[keyPath: key] },
-            set: { seconds in
-                editor.edit(String(describing: key)) {
-                    $0.settings.transitions[keyPath: key] = min(maximum, max(0, seconds))
-                }
-            }), range: 0...maximum)
+            set: { editor.setFade(key, seconds: $0, maximum: maximum) })
+        VStack(spacing: 4) {
+            Seconds(name: name, value: value, range: 0...maximum)
+            if slider {
+                Slider(value: Binding(get: { value.wrappedValue }, set: {
+                    value.wrappedValue = ($0 * 10).rounded() / 10
+                }), in: 0...maximum)
+                    .accessibilityLabel(name)
+            }
+        }
     }
 }
 
@@ -74,27 +80,58 @@ struct IntroOptions: View {
     }
 }
 
-struct EndingOptions: View {
+struct EndingButton: View {
     @ObservedObject var editor: Editor
 
     var body: some View {
-        SectionTitle("Filmende")
-        FadeSeconds(editor: editor, name: "Bild ausblenden", key: \.picture, maximum: 120)
-        if editor.project.settings.transitions.picture > 0 {
-            if !editor.project.music.isEmpty {
-                FadeSeconds(editor: editor, name: "Musiknachlauf", key: \.tail, maximum: 10)
-            }
-            let ending = editor.timeline.ending
-            if !editor.empty {
-                Text("Das Bild blendet in \(ending.picture.formatted(.number.precision(.fractionLength(0...2)))) s aus." +
-                     (ending.tail > 0 ? " Die Musik endet \(ending.tail.formatted(.number.precision(.fractionLength(0...2)))) s später." : ""))
-                    .font(.callout).foregroundStyle(.secondary)
+        Button { editor.tab = .ending } label: {
+            Label("Filmende einstellen", systemImage: "slider.horizontal.3")
+                .frame(maxWidth: .infinity)
+        }.controlSize(.large)
+    }
+}
+
+// Keep the controls outside the inspector scroll view. Changing a fade or
+// previewing another slide must not resize a document during AppKit scrolling.
+struct EndingOptions: View {
+    @ObservedObject var editor: Editor
+
+    private func seconds(_ value: Double) -> String {
+        value.formatted(.number.precision(.fractionLength(0...2))) + " s"
+    }
+
+    var body: some View {
+        let ending = editor.timeline.ending
+        let music = !editor.project.music.isEmpty
+        VStack(alignment: .leading, spacing: 14) {
+            SectionTitle("Filmende")
+            FadeSeconds(editor: editor, name: "Bild ausblenden", key: \.picture, maximum: 120, slider: true)
+            FadeSeconds(editor: editor, name: "Musiknachlauf", key: \.tail, maximum: 10, slider: true)
+                .disabled(!music || editor.project.settings.transitions.picture == 0)
+            Divider()
+            if let last = editor.timeline.entries.last, let slide = editor.project.slides.last {
+                Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 6) {
+                    GridRow {
+                        Text(last.duration > slide.duration(editor.project.settings) ? "Letzte Slide verlängert" : "Letzte Slide")
+                        Text(seconds(last.duration))
+                    }
+                    GridRow { Text("Blende auf Schwarz"); Text(seconds(ending.picture)) }
+                    GridRow { Text("Musik auf Schwarz"); Text(seconds(ending.tail)) }
+                }.monospacedDigit().foregroundStyle(.secondary)
                 Button {
                     editor.seek(max(0, editor.timeline.duration - ending.total - 1.5))
                     editor.play()
-                } label: { Label("Filmende ansehen", systemImage: "play.fill") }
+                } label: {
+                    Label("Filmende ansehen", systemImage: "play.fill").frame(maxWidth: .infinity)
+                }.controlSize(.large)
+                if ending.picture > 0 && (ending.picture < editor.project.settings.transitions.picture ||
+                    (music && ending.tail < editor.project.settings.transitions.tail)) {
+                    Text("Die letzte Slide begrenzt die Blende und den Musiknachlauf.")
+                        .font(.callout).foregroundStyle(.secondary)
+                }
             }
-        }
+            Spacer(minLength: 0)
+        }.padding(.horizontal, 18)
     }
 }
 
@@ -148,7 +185,7 @@ struct FilmOptions: View {
         Seconds(name: "Video", value: setting(\.video, 0.1...3600), range: 0.1...3600, step: 0.5)
         Seconds(name: "Überblendung", value: setting(\.dissolve, 0...3), range: 0...3)
         Divider().padding(.vertical, 3)
-        EndingOptions(editor: editor)
+        EndingButton(editor: editor)
         Divider().padding(.vertical, 3)
         SectionTitle("Bildwirkung")
         HStack {
@@ -214,7 +251,7 @@ struct SlideOptions: View {
             HStack {
                 SectionTitle("Slide \(editor.selection + 1)")
                 Spacer()
-                Text(String(format: "%.1f s", slide.duration(editor.project.settings))).foregroundStyle(.secondary)
+                Text(String(format: "%.1f s", editor.timeline.entries[editor.selection].duration)).foregroundStyle(.secondary)
             }
             if slide.clips.count > 1 {
                 HStack {
@@ -248,7 +285,7 @@ struct SlideOptions: View {
         } else { Text("Wähle zuerst deine Medien.") }
         if !editor.empty && editor.selection == editor.project.slides.count - 1 {
             Divider()
-            EndingOptions(editor: editor)
+            EndingButton(editor: editor)
         }
     }
 }
@@ -338,15 +375,20 @@ struct Inspector: View {
             Picker("Einstellungen", selection: $editor.tab) {
                 ForEach(Panel.allCases, id: \.self) { panel in Text(panel.rawValue).tag(panel) }
             }.labelsHidden().pickerStyle(.segmented).padding(18)
-            ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    switch editor.tab {
-                    case .film: FilmOptions(editor: editor)
-                    case .slide: SlideOptions(editor: editor)
-                    case .music: MusicOptions(editor: editor)
-                    }
-                }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 18).padding(.bottom, 24)
-            }.id(editor.tab)
+            if editor.tab == .ending {
+                EndingOptions(editor: editor)
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 14) {
+                        switch editor.tab {
+                        case .film: FilmOptions(editor: editor)
+                        case .slide: SlideOptions(editor: editor)
+                        case .music: MusicOptions(editor: editor)
+                        case .ending: EmptyView()
+                        }
+                    }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 18).padding(.bottom, 24)
+                }.id(editor.tab)
+            }
         }
     }
 }

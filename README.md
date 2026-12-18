@@ -37,9 +37,9 @@ Bei neuen Projekten ist der Videoton eingeschaltet. Er wird je Ausschnitt sanft 
 
 ## Filmende
 
-Unter **Film → Filmende** oder bei der letzten Slide stellst du mit **Bild ausblenden** die Dauer des Übergangs zu Schwarz ein (Standard 1,5 Sekunden). Mit **Musiknachlauf** bestimmst du, wie lange die Musik auf schwarzem Bild ausklingt (Standard 0,4 Sekunden). Der Videoton endet spätestens mit dem Bild. **Filmende ansehen** spielt den Schluss direkt ab.
+Unter **Ende** stellst du mit **Bild ausblenden** die Dauer des Übergangs zu Schwarz ein (Standard 1,5 Sekunden). Mit **Musiknachlauf** bestimmst du, wie lange die Musik auf schwarzem Bild ausklingt (Standard 0,4 Sekunden). Der Videoton endet spätestens mit dem Bild. **Filmende ansehen** spielt den Schluss direkt ab.
 
-Die Filmlänge bleibt gleich. Bei kurzen letzten Slides werden die Zeiten so begrenzt, dass die Eingangsüberblendung erhalten bleibt. Die tatsächlich verwendeten Zeiten stehen unter den Feldern. Bei 0 Sekunden Bildausblendung entfällt die Schlussblende. Ältere Projekte ohne gespeicherte Werte verwenden die neuen Standardzeiten.
+Du kannst die Regler ziehen oder die Zeiten auf Hundertstelsekunden genau eingeben. Wenn die letzte Foto-Slide zu kurz ist, verlängert BetterMemory sie automatisch um die fehlende Zeit. Frühere Schnitte und die Eingangsüberblendung bleiben erhalten. Bei einem Video oder einer Titelfolie am Schluss begrenzt die Länge der Slide die Blende und den Musiknachlauf. Unter den Reglern siehst du die tatsächlichen Zeiten. Bei 0 Sekunden Bildausblendung entfällt die Schlussblende. Ältere Projekte ohne gespeicherte Werte verwenden die neuen Standardzeiten.
 
 ## Feinschliff
 

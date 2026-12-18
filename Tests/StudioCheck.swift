@@ -169,7 +169,28 @@ import SwiftUI
         editor.chooseClip(p.media[0].id)
         try await snapshot("layout")
         editor.select(p.slides.count - 1)
+        editor.tab = .ending
         try await snapshot("ending")
+        let frame = editor.preview.frame
+        let position = editor.preview.position
+        editor.setFade(\.tail, seconds: 2, maximum: 10)
+        editor.setFade(\.picture, seconds: .nan, maximum: 120)
+        editor.setFade(\.picture, seconds: .infinity, maximum: 120)
+        editor.seek(.nan)
+        precondition(editor.project.settings.transitions.picture == p.settings.transitions.picture)
+        for i in 0...80 {
+            editor.setFade(\.picture, seconds: Double(i) / 10, maximum: 120)
+            if i % 4 == 0 { try await Task.sleep(nanoseconds: 12_000_000) }
+            precondition(editor.selection == p.slides.count - 1 && editor.preview.position == position)
+            precondition(editor.preview.frame === frame && editor.timeline.duration.isFinite)
+        }
+        precondition(editor.timeline.ending.total == 10)
+        try await snapshot("long-ending")
+        editor.undo()
+        precondition(editor.project.settings.transitions.picture == p.settings.transitions.picture)
+        editor.undo()
+        precondition(editor.project == p)
+        editor.tab = .slide
         editor.select(0)
         let photo = editor.preview.frame
         editor.select(1)
