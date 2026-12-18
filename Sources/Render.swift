@@ -1,0 +1,135 @@
+import AVFoundation
+import CoreImage
+
+private final class VideoStream {
+    let reader: AVAssetReader
+    let output: AVAssetReaderTrackOutput
+    let transform: CGAffineTransform
+    let origin: Double
+    var next: CMSampleBuffer?
+    var last: CIImage?
+    var position = -1.0
+
+    init(_ url: URL, start: Double) async throws {
+        let asset = AVURLAsset(url: url)
+        guard let track = try await asset.loadTracks(withMediaType: .video).first else {
+            throw Problem("Video fehlt – \(url.lastPathComponent)")
+        }
+        let (t, range) = try await track.load(.preferredTransform, .timeRange)
+        transform = t
+        origin = range.start.seconds
+        reader = try AVAssetReader(asset: asset)
+        output = AVAssetReaderTrackOutput(track: track, outputSettings: [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA
+        ])
+        output.alwaysCopiesSampleData = false
+        reader.add(output)
+        reader.timeRange = CMTimeRange(start: secondsTime(origin + max(0, start - 0.15)), end: range.end)
+        guard reader.startReading() else { throw reader.error ?? Problem(url.lastPathComponent) }
+        next = output.copyNextSampleBuffer()
+    }
+
+    func image(_ time: Double) throws -> CIImage {
+        position = time
+        while let sample = next, last == nil || sample.presentationTimeStamp.seconds <= time + origin + 0.00001 {
+            if let buffer = sample.imageBuffer {
+                let frame = CIImage(cvPixelBuffer: buffer)
+                // Track matrices use top-left coordinates, Core Image uses bottom-left.
+                let flip = CGAffineTransform(scaleX: 1, y: -1)
+                last = frame.transformed(by: flip.concatenating(transform).concatenating(flip))
+            }
+            next = output.copyNextSampleBuffer()
+        }
+        if reader.status == .failed { throw reader.error ?? Problem("Videofehler") }
+        guard let last else { throw Problem("Kein Videobild an dieser Position.") }
+        return last
+    }
+    deinit { reader.cancelReading() }
+}
+
+// Used serially by a single preview or export task. Keep only the overlapping slides.
+final class Renderer {
+    let project: Project
+    let timeline: Timeline
+    let bounds: CGRect
+    let context = CIContext(options: [.cacheIntermediates: false, .workingColorSpace: CGColorSpace(name: CGColorSpace.sRGB)!])
+    let color = CGColorSpace(name: CGColorSpace.sRGB)!
+    private var streams: [UUID: VideoStream] = [:]
+    private var photos: [UUID: CIImage] = [:]
+    private var frames: [Int: [CGRect]] = [:]
+
+    init(_ project: Project, width: Int) {
+        self.project = project
+        timeline = Timeline(project)
+        bounds = CGRect(x: 0, y: 0, width: width, height: width * 9 / 16)
+    }
+
+    private func renderSlide(_ index: Int, elapsed: Double) async throws -> CIImage {
+        let slide = project.slides[index], settings = project.settings
+        let progress = min(1, max(0, elapsed / timeline.entries[index].duration))
+        let scale = bounds.width / 16
+        if frames[index] == nil { frames[index] = slide.frames }
+        var image = CIImage(color: CIColor(red: 0.045, green: 0.048, blue: 0.057)).cropped(to: bounds)
+        for (i, clip) in slide.clips.enumerated() {
+            try Task.checkCancellation()
+            let frame = frames[index]![i]
+            let gap = settings.gap * bounds.height * 0.5
+            let left = (frame.minX * scale + (frame.minX > 0.001 ? gap : 0)).rounded()
+            let right = (frame.maxX * scale - (frame.maxX < 15.999 ? gap : 0)).rounded()
+            let top = (frame.minY * scale + (frame.minY > 0.001 ? gap : 0)).rounded()
+            let bottom = (frame.maxY * scale - (frame.maxY < 8.999 ? gap : 0)).rounded()
+            let rect = CGRect(x: left, y: bounds.height - bottom, width: right - left, height: bottom - top)
+            let source: CIImage
+            if clip.video {
+                let t = clip.start + min(max(0, elapsed), max(0, clip.seconds(settings) - 0.001))
+                if let stream = streams[clip.id], t >= stream.position, t - stream.position < 1 {
+                    source = try stream.image(t)
+                } else {
+                    let stream = try await VideoStream(clip.url, start: t)
+                    streams[clip.id] = stream
+                    source = try stream.image(t)
+                }
+            } else if let photo = photos[clip.id] {
+                source = photo
+            } else {
+                let pixels = min(bounds.width * 1.8, max(rect.width, rect.height, rect.height * clip.aspect, rect.width / clip.aspect) * (1 + settings.zoom))
+                source = try autoreleasepool { CIImage(cgImage: try Media.photo(clip.url, pixels: Int(pixels.rounded(.up)))) }
+                photos[clip.id] = source
+            }
+            let extent = source.extent
+            let forward = (index + i).isMultiple(of: 2)
+            let motion = clip.video ? 0 : settings.zoom * (forward ? progress : 1 - progress)
+            let factor = max(rect.width / extent.width, rect.height / extent.height) * (1 + motion)
+            let x = rect.midX - extent.midX * factor
+            let y = rect.midY - extent.midY * factor
+            let transform = CGAffineTransform(a: factor, b: 0, c: 0, d: factor, tx: x, ty: y)
+            let tile = source.clampedToExtent().transformed(by: transform).cropped(to: rect)
+            image = tile.composited(over: image)
+        }
+        return image
+    }
+
+    func frame(_ time: Double, single: Int? = nil) async throws -> CIImage {
+        let i = single ?? timeline.index(time)
+        let entry = timeline.entries[i]
+        let elapsed = time - entry.start
+        let blend = single == nil && i > 0 && elapsed < entry.overlap && entry.overlap > 0
+        let active = Set(project.slides[(blend ? i-1 : i)...i].flatMap { $0.clips.map(\.id) })
+        photos = photos.filter { active.contains($0.key) }
+        streams = streams.filter { active.contains($0.key) }
+        let current = try await renderSlide(i, elapsed: elapsed)
+        guard blend else { return current }
+        let previous = try await renderSlide(i-1, elapsed: time - timeline.entries[i-1].start)
+        let t = elapsed / entry.overlap
+        return previous.applyingFilter("CIDissolveTransition", parameters: [
+            kCIInputTargetImageKey: current, kCIInputTimeKey: t * t * (3 - 2 * t)
+        ]).cropped(to: bounds)
+    }
+
+    func preview(_ time: Double, single: Int? = nil) async throws -> CGImage {
+        let image = try await frame(time, single: single)
+        guard let cg = context.createCGImage(image, from: bounds, format: .BGRA8, colorSpace: color)
+        else { throw Problem("Vorschau konnte nicht berechnet werden.") }
+        return cg
+    }
+}

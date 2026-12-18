@@ -1,0 +1,18 @@
+#!/bin/zsh
+set -euo pipefail
+cd "$(dirname "$0")"
+source env.sh
+mkdir -p .build/fixtures
+(
+  cd .build/fixtures
+  function fixture() { ffmpeg -loglevel error -y -f lavfi -i "$@"; }
+  fixture 'testsrc2=size=480x800' -frames:v 1 1.jpg
+  fixture 'testsrc=size=960x540' -frames:v 1 2.jpg
+  fixture 'testsrc2=size=640x480' -frames:v 1 3.jpg
+  for i in {4..999}; do ln -f "$((i % 3 + 1)).jpg" "$i.jpg"; done
+  fixture 'color=c=red:s=640x360:r=30:d=0.5' -f lavfi -i 'color=c=blue:s=640x360:r=30:d=1.5' -filter_complex 'concat=n=2:v=1:a=0' -c:v libx264 1000.mp4
+  fixture 'sine=frequency=440:duration=0.7' a.wav
+  fixture 'sine=frequency=660:duration=0.6' b.m4a
+)
+swiftc "${flags[@]}" Sources/{Project,Media,Render,Export}.swift Tests/Check.swift -o .build/check
+.build/check

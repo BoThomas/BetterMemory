@@ -1,0 +1,74 @@
+import Foundation
+import AVFoundation
+
+@main
+struct Check {
+    static func main() async throws {
+        setbuf(stdout, nil)
+        let folder = URL(fileURLWithPath: ".build/fixtures", isDirectory: true).absoluteURL
+        let files = Media.files([folder])
+        var clips: [Clip] = []
+        for url in files {
+            clips.append(try await Media.clip(url))
+        }
+        precondition(clips.count == 1000, "Files \(files.count) \(files.suffix(4))")
+        var project = Project()
+        project.arrange(clips)
+        precondition(project.media == clips)
+        print("1000 files:", project.slides.count, "slides", Set(project.slides.map { $0.clips.count }))
+        for slide in project.slides {
+            let rects = slide.frames
+            precondition(abs(rects.reduce(0) { $0 + $1.width * $1.height } - 144) < 0.0001)
+            for (i, a) in rects.enumerated() {
+                for b in rects.dropFirst(i + 1) {
+                    let overlap = a.intersection(b)
+                    precondition(overlap.width * overlap.height < 0.0001)
+                }
+            }
+        }
+        for n in 1...4 {
+            project.settings.minimum = n
+            project.settings.maximum = n
+            project.arrange(clips)
+            precondition(project.slides.dropLast().allSatisfy { $0.clips.count == n })
+        }
+        project.swap(clips[0].id, clips[1].id)
+        project.swap(clips[1].id, clips[5].id)
+        precondition(project.media[0] == clips[5])
+        project.remove(clips[0].id)
+        precondition(project.media.count == 999)
+        let last = project.slides.last!
+        project.swap(project.slides.first!.id, last.id)
+        precondition(project.slides.first == last)
+        var movie = clips.first(where: { $0.video })!
+        movie.start = 0.5
+        movie.length = 1.0
+        project = Project()
+        project.settings.still = 1.5
+        project.settings.dissolve = 0.3
+        project.slides = [Slide(clips: Array(clips.prefix(3))), Slide(clips: [movie]), Slide(clips: [clips[4]])]
+        let url = folder.deletingLastPathComponent().appendingPathComponent("film.bettermemory")
+        for file in ["a.wav","b.m4a"] {
+            project.music.append(try await Media.song(folder.appendingPathComponent(file)))
+        }
+        try JSONEncoder().encode(project).write(to: url)
+        let loaded = try Project.read(url)
+        precondition(project == loaded)
+        let timeline = Timeline(project)
+        precondition(abs(timeline.duration - 3.4) < 0.0001)
+        let r = Renderer(project, width: 640)
+        for t in [0.0, 1.5, 2.0, 1.8, 3.2] { print("Preview",t); _ = try await r.preview(t) }
+        for width in [1920,3840] {
+            let out = folder.deletingLastPathComponent().appendingPathComponent("film-\(width).mp4")
+            try await Movie.write(project, to: out, width: width) { print("Export", $0) }
+            let asset = AVURLAsset(url: out)
+            let duration = try await asset.load(.duration)
+            let video = try await asset.loadTracks(withMediaType: .video).first!
+            let size = try await video.load(.naturalSize)
+            let music = try await asset.loadTracks(withMediaType: .audio)
+            precondition(music.count == 1 && abs(duration.seconds - timeline.duration) < 0.04)
+            precondition(size.width == Double(width))
+            print("Passed:", width, duration.seconds)
+        }
+    }
+}
