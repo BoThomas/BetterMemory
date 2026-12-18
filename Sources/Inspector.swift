@@ -25,6 +25,23 @@ struct Seconds: View {
     }
 }
 
+struct FadeSeconds: View {
+    @ObservedObject var editor: Editor
+    let name: String
+    let key: WritableKeyPath<FadeSettings, Double>
+    let maximum: Double
+
+    var body: some View {
+        Seconds(name: name, value: Binding(
+            get: { editor.project.settings.transitions[keyPath: key] },
+            set: { seconds in
+                editor.edit(String(describing: key)) {
+                    $0.settings.transitions[keyPath: key] = min(maximum, max(0, seconds))
+                }
+            }), range: 0...maximum)
+    }
+}
+
 struct IntroOptions: View {
     @ObservedObject var editor: Editor
 
@@ -53,6 +70,30 @@ struct IntroOptions: View {
                 .accessibilityLabel("Filmtitel")
             Toggle("Erstes Bild als Hintergrund", isOn: field(\.photo))
             Seconds(name: "Titeldauer", value: field(\.duration), range: 0.5...120, step: 0.5)
+        }
+    }
+}
+
+struct EndingOptions: View {
+    @ObservedObject var editor: Editor
+
+    var body: some View {
+        SectionTitle("Filmende")
+        FadeSeconds(editor: editor, name: "Bild ausblenden", key: \.picture, maximum: 120)
+        if editor.project.settings.transitions.picture > 0 {
+            if !editor.project.music.isEmpty {
+                FadeSeconds(editor: editor, name: "Musiknachlauf", key: \.tail, maximum: 10)
+            }
+            let ending = editor.timeline.ending
+            if !editor.empty {
+                Text("Das Bild blendet in \(ending.picture.formatted(.number.precision(.fractionLength(0...2)))) s aus." +
+                     (ending.tail > 0 ? " Die Musik endet \(ending.tail.formatted(.number.precision(.fractionLength(0...2)))) s später." : ""))
+                    .font(.callout).foregroundStyle(.secondary)
+                Button {
+                    editor.seek(max(0, editor.timeline.duration - ending.total - 1.5))
+                    editor.play()
+                } label: { Label("Filmende ansehen", systemImage: "play.fill") }
+            }
         }
     }
 }
@@ -95,7 +136,7 @@ struct FilmOptions: View {
                 }.pickerStyle(.segmented).labelsHidden()
             }
         }
-        Text("Änderungen gruppieren den Film neu. Für eine feste Anzahl wähle zweimal denselben Wert.")
+        Text("Die Werte gelten für die automatische Gruppierung. Manuell kannst du bis zu vier Medien platzieren.")
             .font(.callout).foregroundStyle(.secondary)
         Button { editor.rearrange() } label: {
             Label("Neu anordnen", systemImage: "rectangle.3.group")
@@ -106,6 +147,8 @@ struct FilmOptions: View {
         Seconds(name: "Foto-Slide", value: setting(\.still, 0.5...120), range: 0.5...120, step: 0.5)
         Seconds(name: "Video", value: setting(\.video, 0.1...3600), range: 0.1...3600, step: 0.5)
         Seconds(name: "Überblendung", value: setting(\.dissolve, 0...3), range: 0...3)
+        Divider().padding(.vertical, 3)
+        EndingOptions(editor: editor)
         Divider().padding(.vertical, 3)
         SectionTitle("Bildwirkung")
         HStack {
@@ -203,6 +246,10 @@ struct SlideOptions: View {
             Text("Für eine eigene Slide ziehe das Foto oder Video auf das Plus zwischen zwei Slides. Auf einer Slide tauschst du es aus oder fügst es mit ⌃ Ctrl hinzu.")
                 .font(.callout).foregroundStyle(.secondary)
         } else { Text("Wähle zuerst deine Medien.") }
+        if !editor.empty && editor.selection == editor.project.slides.count - 1 {
+            Divider()
+            EndingOptions(editor: editor)
+        }
     }
 }
 
@@ -256,7 +303,8 @@ struct MusicOptions: View {
         Button { editor.importFiles(music: true) } label: {
             Label("Musik hinzufügen", systemImage: "plus").frame(maxWidth: .infinity)
         }.controlSize(.large)
-        Text("Ziehe Audiodateien aus dem Finder ins Fenster. Die Liste wiederholt sich bis zum Filmende.")
+        FadeSeconds(editor: editor, name: "Titel überblenden", key: \.crossfade, maximum: 60)
+        Text("Ziehe Musik aus dem Finder ins Fenster. Die Überblendung gilt auch für Wiederholungen und dauert höchstens die Hälfte des kürzeren Titels.")
             .font(.callout).foregroundStyle(.secondary)
         ForEach(Array(editor.project.music.enumerated()), id: \.element.id) { index, song in
             SongRow(editor: editor, song: song, index: index)

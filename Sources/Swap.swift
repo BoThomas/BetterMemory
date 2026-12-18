@@ -157,10 +157,11 @@ final class SwapView: NSView, NSDraggingSource {
             guard let id = editor?.insertionClip(source, at: gap) else { return nil }
             return Destination(source: source, action: .insert(id, gap), rect: bounds)
         }
-        if case .clip(let id) = source, let thumbnail, modifiers.contains(.control) {
-            guard let editor, thumbnail.intro == nil, !thumbnail.clips.contains(where: { $0.id == id }) else { return nil }
-            let free = thumbnail.clips.count < editor.project.settings.maximum
-            return Destination(source: source, action: free ? .add(thumbnail.id) : .full, rect: bounds)
+        if let thumbnail, modifiers.contains(.control) {
+            guard let id = editor?.draggedClip(source), thumbnail.intro == nil,
+                  !thumbnail.clips.contains(where: { $0.id == id }) else { return nil }
+            let action: Action = thumbnail.hasRoom ? .add(thumbnail.id) : .full
+            return Destination(source: .clip(id), action: action, rect: bounds)
         }
         guard let (target, rect) = target(for: source, at: point) else { return nil }
         return Destination(source: source, action: .swap(target), rect: rect)

@@ -115,25 +115,39 @@ private func videoTracks(_ project: Project, sound: Soundtrack) async throws -> 
             if lane == lanes.count {
                 guard let track = sound.composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid)
                 else { throw Problem("Videoton kann nicht hinzugefügt werden.") }
-                lanes.append((track, AVMutableAudioMixInputParameters(track: track), .zero))
+                let params = AVMutableAudioMixInputParameters(track: track)
+                if segment.at > .zero { params.setVolume(0, at: .zero) }
+                lanes.append((track, params, .zero))
             }
             let (track, params, _) = lanes[lane]
             try track.insertTimeRange(segment.range, of: segment.track, at: segment.at)
             lanes[lane].2 = segment.end
-            let fade = secondsTime(min(0.45, segment.range.duration.seconds * 0.4))
+            // Only the music should remain over the final black frames.
+            let audibleEnd = min(segment.end, secondsTime(timeline.duration - timeline.ending.tail))
+            guard audibleEnd > segment.at else {
+                params.setVolume(0, at: segment.at)
+                continue
+            }
+            let fade = secondsTime(min(0.45, (audibleEnd - segment.at).seconds * 0.4))
             let gain = segment.gain / Float(segments.count)
+            let fadeStart = max(segment.at + fade, min(audibleEnd - fade,
+                                secondsTime(timeline.duration - timeline.ending.total)))
             params.setVolumeRamp(fromStartVolume: 0, toEndVolume: gain,
                                  timeRange: CMTimeRange(start: segment.at, duration: fade))
             params.setVolumeRamp(fromStartVolume: gain, toEndVolume: 0,
-                                 timeRange: CMTimeRange(start: segment.end - fade, duration: fade))
+                                 timeRange: CMTimeRange(start: fadeStart, end: audibleEnd))
             windows.append(CMTimeRange(start: segment.at, duration: segment.range.duration))
         }
     }
     return (lanes.map { $0.1 }, windows)
 }
 
-private func musicEnvelope(_ params: AVMutableAudioMixInputParameters, windows: [CMTimeRange],
-                           duration: Double, duck: Double) {
+private struct MusicPoint {
+    let time: Double
+    let gain: Double
+}
+
+private func musicEnvelope(windows: [CMTimeRange], duration: Double, duck: Double, finalFade: Double) -> [MusicPoint] {
     // Merge overlapping video and fade intervals so two clips cannot undo each other's ducking.
     var spans: [(Double, Double)] = []
     for window in windows.sorted(by: { $0.start < $1.start }) {
@@ -148,7 +162,7 @@ private func musicEnvelope(_ params: AVMutableAudioMixInputParameters, windows: 
         points += [(start, 1), (start + fade, duck), (end - fade, duck), (end, 1)]
     }
     points.append((duration, 1))
-    let finalFade = min(2, duration * 0.25)
+    var envelope = [MusicPoint(time: 0, gain: 1)]
     let fadeStart = duration - finalFade
     for (a, b) in zip(points, points.dropFirst()) where b.0 > a.0 {
         var times = [a.0]
@@ -160,13 +174,77 @@ private func musicEnvelope(_ params: AVMutableAudioMixInputParameters, windows: 
             }
         }
         times.append(b.0)
-        func level(_ t: Double) -> Float {
-            Float((a.1 + (b.1 - a.1) * (t - a.0) / (b.0 - a.0)) * min(1, max(0, (duration - t) / finalFade)))
+        for t in times.dropFirst() {
+            let videoGain = a.1 + (b.1 - a.1) * (t - a.0) / (b.0 - a.0)
+            let endGain = finalFade > 0 ? min(1, max(0, (duration - t) / finalFade)) : 1
+            envelope.append(MusicPoint(time: t, gain: videoGain * endGain))
         }
-        for (x,y) in zip(times, times.dropFirst()) where secondsTime(y) > secondsTime(x) {
-            params.setVolumeRamp(fromStartVolume: level(x), toEndVolume: level(y),
-                                 timeRange: CMTimeRange(start: secondsTime(x), end: secondsTime(y)))
+    }
+    return envelope
+}
+
+// AVAudioMix ramps on one track must not overlap. Multiply the crossfade by
+// the music envelope (ducking and film ending) before sending ramps to AVFoundation.
+private struct MusicRegion {
+    let parameters: AVMutableAudioMixInputParameters
+    let start: Double
+    let end: Double
+    let fadeIn: Double
+
+    func apply(envelope: [MusicPoint], fadeOut: Double) {
+        let inEnd = start + fadeIn
+        let outStart = end - fadeOut
+        func crossfade(_ time: Double) -> Double {
+            if time < inEnd, fadeIn > 0 {
+                return sin(max(0, (time - start) / fadeIn) * .pi / 2)
+            }
+            if time > outStart, fadeOut > 0 {
+                return sin(max(0, (end - time) / fadeOut) * .pi / 2)
+            }
+            return 1
         }
+        for (a, b) in zip(envelope, envelope.dropFirst()) {
+            if a.time >= end { break }
+            let left = max(a.time, start), right = min(b.time, end)
+            guard right > left else { continue }
+            func gain(_ t: Double) -> Float {
+                let fraction = (t - a.time) / (b.time - a.time)
+                return Float((a.gain + (b.gain - a.gain) * fraction) * crossfade(t))
+            }
+            // Approximate a constant-power transition, with no extra ramps on the plateau.
+            let boundaries = [left, inEnd, outStart, right].filter { $0 >= left && $0 <= right }
+            for (x, y) in zip(boundaries, boundaries.dropFirst()) where y > x {
+                let steps = y <= inEnd || x >= outStart ? 16 : 1
+                var time = x
+                for step in 1...steps {
+                    let next = step == steps ? y : x + (y - x) * Double(step) / Double(steps)
+                    if secondsTime(next) > secondsTime(time) {
+                        parameters.setVolumeRamp(fromStartVolume: gain(time), toEndVolume: gain(next),
+                            timeRange: CMTimeRange(start: secondsTime(time), end: secondsTime(next)))
+                    }
+                    time = next
+                }
+            }
+        }
+    }
+}
+
+private struct MusicSource {
+    let asset: AVURLAsset
+    let track: AVAssetTrack
+    let range: CMTimeRange
+
+    init(_ song: Song) async throws {
+        let asset = AVURLAsset(url: song.url)
+        guard let track = try await asset.loadTracks(withMediaType: .audio).first else {
+            throw Problem("Musik fehlt – \(song.url.lastPathComponent)")
+        }
+        let full = try await track.load(.timeRange)
+        range = CMTimeRange(start: full.start + secondsTime(song.trimStart ?? 0),
+                            end: full.end - secondsTime(song.trimEnd ?? 0))
+        guard range.duration.seconds >= 0.0999 else { throw Problem(song.url.lastPathComponent) }
+        self.asset = asset
+        self.track = track
     }
 }
 
@@ -184,36 +262,47 @@ func soundtrack(_ project: Project, duration: Double) async throws -> Soundtrack
         }
         return sound
     }
-    guard let target = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid)
-    else { throw Problem("Tonspur konnte nicht angelegt werden.") }
+    let transitions = project.settings.transitions
+    let ending = Timeline(project).ending
+    let envelope = musicEnvelope(windows: windows, duration: duration, duck: project.duck ?? 0.25,
+                                 finalFade: ending.total)
+    var lanes: [(AVMutableCompositionTrack, AVMutableAudioMixInputParameters)] = []
+    var sources: [MusicSource] = []
     var cursor = CMTime.zero
-    var sources: [(AVAsset, AVAssetTrack, CMTimeRange)] = []
-    for song in project.music {
-        try Task.checkCancellation()
-        let asset = AVURLAsset(url: song.url)
-        guard let track = try await asset.loadTracks(withMediaType: .audio).first else {
-            throw Problem("Musik fehlt – \(song.url.lastPathComponent)")
-        }
-        let full = try await track.load(.timeRange)
-        let range = CMTimeRange(start: full.start + secondsTime(song.trimStart ?? 0),
-                                end: full.end - secondsTime(song.trimEnd ?? 0))
-        guard range.duration.seconds >= 0.0999 else { throw Problem(song.url.lastPathComponent) }
-        sources.append((asset, track, range))
-        cursor = cursor + range.duration
-        if cursor >= end { break }
-    }
-    cursor = .zero
+    var previous: MusicRegion?
     var i = 0
     while cursor < end {
         try Task.checkCancellation()
-        let (_, source, range) = sources[i % sources.count]
-        let length = min(end - cursor, range.duration)
-        try target.insertTimeRange(CMTimeRange(start: range.start, duration: length), of: source, at: cursor)
-        cursor = cursor + length
+        let songIndex = i % project.music.count
+        if songIndex == sources.count {
+            sources.append(try await MusicSource(project.music[songIndex]))
+        }
+        let source = sources[songIndex]
+        // Keep both fades within the trimmed song, even for very short looped tracks.
+        let priorLength = previous.map { $0.end - $0.start } ?? 0
+        let overlap = min(transitions.crossfade, priorLength / 2, source.range.duration.seconds / 2)
+        let fade = CMTime(value: Int64(overlap * 60000), timescale: 60000)
+        let start = cursor - fade
+        let length = min(end - start, source.range.duration)
+        let lane = transitions.crossfade > 0 ? i % 2 : 0
+        if lane == lanes.count {
+            guard let track = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid)
+            else { throw Problem("Tonspur konnte nicht angelegt werden.") }
+            let parameters = AVMutableAudioMixInputParameters(track: track)
+            // A decode buffer may straddle the start of the first fade-in.
+            if start > .zero { parameters.setVolume(0, at: .zero) }
+            lanes.append((track, parameters))
+        }
+        let (track, parameters) = lanes[lane]
+        try track.insertTimeRange(CMTimeRange(start: source.range.start, duration: length),
+                                  of: source.track, at: start)
+        previous?.apply(envelope: envelope, fadeOut: fade.seconds)
+        cursor = start + length
+        previous = MusicRegion(parameters: parameters, start: start.seconds, end: cursor.seconds,
+                               fadeIn: fade.seconds)
         i += 1
     }
-    let parameters = AVMutableAudioMixInputParameters(track: target)
-    musicEnvelope(parameters, windows: windows, duration: duration, duck: project.duck ?? 0.25)
-    sound.mix.inputParameters = params + [parameters]
+    previous?.apply(envelope: envelope, fadeOut: 0)
+    sound.mix.inputParameters = params + lanes.map { $0.1 }
     return sound
 }

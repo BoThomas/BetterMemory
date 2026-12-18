@@ -205,15 +205,18 @@ final class Editor: ObservableObject {
         edit(focus: 0) { $0.arrange($0.media, shuffleLayouts: true) }
     }
 
-    func insertionClip(_ source: SwapItem, at gap: Int) -> UUID? {
-        let clipID: UUID
+    func draggedClip(_ source: SwapItem) -> UUID? {
         switch source {
-        case .clip(let id): clipID = id
+        case .clip(let id): return id
         case .slide(let id):
             guard let slide = project.slides.first(where: { $0.id == id }),
                   slide.clips.count == 1 else { return nil }
-            clipID = slide.clips[0].id
+            return slide.clips[0].id
         }
+    }
+
+    func insertionClip(_ source: SwapItem, at gap: Int) -> UUID? {
+        guard let clipID = draggedClip(source) else { return nil }
         return project.insertionSource(clipID, at: gap) == nil ? nil : clipID
     }
 
@@ -256,11 +259,21 @@ final class Editor: ObservableObject {
     }
 
     func dropFiles(_ urls: [URL]) -> Bool {
+        guard !busy else { return false }
+        let projects = urls.filter { $0.isFileURL && !$0.hasDirectoryPath && $0.pathExtension.lowercased() == "bettermemory" }
+        if let file = projects.first {
+            guard urls.count == 1 else {
+                message = "Bitte ziehe zum Öffnen nur eine Projektdatei ins Fenster."
+                return false
+            }
+            open(url: file)
+            return true
+        }
         let local = urls.filter { url in
             url.isFileURL && (url.hasDirectoryPath || Media.isVisual(url) || Media.isAudio(url) ||
                 (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true)
         }
-        guard !busy, !local.isEmpty else { return false }
+        guard !local.isEmpty else { return false }
         add(local, as: .automatic)
         return true
     }

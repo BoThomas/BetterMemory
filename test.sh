@@ -13,6 +13,8 @@ mkdir -p .build/fixtures
   fixture 'color=c=red:s=640x360:r=30:d=0.5' -f lavfi -i 'color=c=blue:s=640x360:r=30:d=1.5' -filter_complex 'concat=n=2:v=1:a=0' -c:v libx264 1000.mp4
   fixture 'sine=frequency=440:duration=0.7' a.wav
   fixture 'sine=frequency=660:duration=0.6' b.m4a
+  fixture 'sine=frequency=440:duration=4.5' ../first.wav
+  fixture 'sine=frequency=660:duration=4' ../second.m4a
   fixture 'color=c=blue:s=640x360:r=30:d=3' -f lavfi -i 'sine=frequency=880:duration=3' -af volume=0.25 -c:v libx264 -c:a aac ../tone.mp4
   fixture 'sine=frequency=440:duration=1.6' -af "volume=0:enable='lt(t,0.28)+gt(t,1.31)'" ../bed.wav
 )

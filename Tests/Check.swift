@@ -151,6 +151,8 @@ struct Check {
         precondition(abs(song.playable - 1) < 0.001)
         var mix = Project(settings: Settings(still: 1, dissolve: 0),
                           slides: [Slide(clips: [clip]), Slide(clips: [clips[1]])], music: [song])
+        // Isolate the existing video ducking and trim checks from playlist crossfades.
+        mix.settings.transitions = FadeSettings(crossfade: 0, picture: 0.65, tail: 0.3)
         mix.showMonths = true
         mix.setIntro(Intro(text: "Unsere\nErinnerungen", photo: false, duration: 1))
         mix.arrange(mix.media)
@@ -164,5 +166,25 @@ struct Check {
             if variant == "raw" { mix.normalize = false }
             try await Movie.write(mix, to: dir.appendingPathComponent(variant + ".mp4"), width: 640) { _ in }
         }
+        var first = try await Media.song(dir.appendingPathComponent("first.wav"))
+        first.trimStart = 0.2
+        first.trimEnd = 0.3
+        let second = try await Media.song(dir.appendingPathComponent("second.m4a"))
+        var ending = Project(settings: Settings(still: 8.3, zoom: 0),
+                             slides: [Slide(clips: [clips[1]])], music: [first, second])
+        ending.settings.transitions = FadeSettings(crossfade: 1.2, picture: 1.1, tail: 0.3)
+        let fade = Timeline(ending).ending
+        precondition(fade.brightness(remaining: 1.5) == 1 && fade.brightness(remaining: 0.2) == 0)
+        precondition(abs(fade.brightness(remaining: 0.85) - 0.5) < 0.001)
+        try await Movie.write(ending, to: dir.appendingPathComponent("fades.mp4"), width: 640) { _ in }
+        var finalVideo = ending
+        finalVideo.slides = [Slide(clips: [clip])]
+        finalVideo.settings.transitions = FadeSettings(crossfade: 0, picture: 0.6, tail: 0.3)
+        try await Movie.write(finalVideo, to: dir.appendingPathComponent("finalVideo.mp4"), width: 640) { _ in }
+        ending.settings.still = 0.5
+        let short = Timeline(ending)
+        precondition(short.ending.total <= short.duration)
+        ending.settings.transitions.picture = 0
+        precondition(Timeline(ending).ending.brightness(remaining: 0) == 1)
     }
 }

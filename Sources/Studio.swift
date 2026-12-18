@@ -19,6 +19,38 @@ private struct WelcomeButton: ButtonStyle {
     }
 }
 
+// Listen only in the studio window. Preserve native cursor and slider behavior.
+struct SlideKeys: NSViewRepresentable {
+    let editor: Editor
+
+    final class KeyView: NSView {
+        weak var editor: Editor?
+        private var monitor: Any?
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if let monitor { NSEvent.removeMonitor(monitor); self.monitor = nil }
+            guard window != nil else { return }
+            monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                self?.handle(event) == true ? nil : event
+            }
+        }
+
+        func handle(_ event: NSEvent) -> Bool {
+            guard let window, event.window === window, window.attachedSheet == nil,
+                  !(window.firstResponder is NSText), !(window.firstResponder is NSSlider),
+                  event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty,
+                  let editor, !editor.busy, !editor.empty, editor.dragSource == nil,
+                  event.keyCode == 123 || event.keyCode == 124 else { return false }
+            let index = editor.selection + (event.keyCode == 123 ? -1 : 1)
+            if editor.project.slides.indices.contains(index) { editor.select(index) }
+            return true
+        }
+    }
+
+    func makeNSView(context: Context) -> KeyView { KeyView(frame: .zero) }
+    func updateNSView(_ view: KeyView, context: Context) { view.editor = editor }
+}
+
 struct StudioContent: View {
     final class DropState: ObservableObject { @Published var targeted = false }
     @StateObject private var drop = DropState()
@@ -31,6 +63,7 @@ struct StudioContent: View {
         }
         .frame(minWidth: 940, minHeight: 640)
         .contentShape(Rectangle())
+        .background(SlideKeys(editor: editor))
         .dropDestination(for: URL.self) { urls, _ in editor.dropFiles(urls) } isTargeted: { drop.targeted = $0 }
         .overlay {
             if drop.targeted {
@@ -39,7 +72,7 @@ struct StudioContent: View {
                     .strokeBorder(Color.honey, style: StrokeStyle(lineWidth: 3, dash: [9, 5]))
                     .padding(9)
                     .overlay {
-                        Label("Zum Hinzufügen loslassen", systemImage: "plus.circle.fill")
+                        Label("Zum Öffnen oder Hinzufügen loslassen", systemImage: "arrow.down.circle.fill")
                             .font(.headline).foregroundStyle(Color.desk).padding(14).background(Color.honey, in: Capsule())
                     }
                     .allowsHitTesting(false)
@@ -55,7 +88,7 @@ struct Welcome: View {
             Spacer()
             Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 116, height: 116)
             Text("BetterMemory").font(.system(size: 36, weight: .semibold, design: .rounded))
-            Text("Ziehe Fotos, Videos oder ganze Ordner in dieses Fenster.")
+            Text("Ziehe Fotos, Videos, Ordner oder ein BetterMemory-Projekt hierher.")
                 .foregroundStyle(.secondary).font(.title3)
             HStack(spacing: 12) {
                 Button { editor.importFiles(folder: true) } label: { Label("Ordner wählen", systemImage: "folder") }
@@ -219,13 +252,13 @@ struct Transport: View {
     var body: some View {
         HStack(spacing: 14) {
             Button { editor.select(editor.selection - 1) } label: { Image(systemName: "backward.end.fill") }
-                .disabled(editor.selection == 0).help("Vorherige Slide")
+                .disabled(editor.selection == 0).help("Vorherige Slide (←)")
             Button { editor.play() } label: {
                 Image(systemName: editor.playing ? "pause.fill" : "play.fill")
                     .foregroundStyle(.black).frame(width: 34, height: 34).background(Color.honey, in: Circle())
             }.keyboardShortcut(.space, modifiers: []).help("Wiedergabe / Pause")
             Button { editor.select(editor.selection + 1) } label: { Image(systemName: "forward.end.fill") }
-                .disabled(editor.selection + 1 >= editor.project.slides.count).help("Nächste Slide")
+                .disabled(editor.selection + 1 >= editor.project.slides.count).help("Nächste Slide (→)")
             Text(timestamp(preview.position)).monospacedDigit()
             Slider(value: Binding(get: { min(preview.position, editor.timeline.duration) },
                                   set: { editor.seek($0) }), in: 0...max(0.01, editor.timeline.duration))

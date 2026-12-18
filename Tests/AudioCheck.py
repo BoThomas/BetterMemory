@@ -36,3 +36,36 @@ assert amplitude(audio('solo'), 880, 1.8) > amplitude(audio('raw'), 880, 1.8) * 
 for i in range(36):
     assert amplitude(mixed, 440, i / 10) > music * 0.15
 print('Passed soundtrack trim, ducking, fades and normalization checks')
+
+# Two four-second songs (the first trimmed) crossfade for 1.2 s, then loop.
+fades = audio('fades')
+base = amplitude(fades, 440, 1)
+assert base > 0.1
+for offset, outgoing, incoming in [(2.8, 440, 660), (5.6, 660, 440)]:
+    assert amplitude(fades, incoming, offset - 0.1) < base * 0.02
+    assert amplitude(fades, outgoing, offset + 1.2) < base * 0.02
+    for i in range(12):
+        start = offset + i / 10
+        a = amplitude(fades, outgoing, start) / base
+        b = amplitude(fades, incoming, start) / base
+        angle = math.pi / 2 * (i + 0.5) / 12
+        assert abs(a - math.cos(angle)) < 0.06 and abs(b - math.sin(angle)) < 0.06
+
+# The picture fades from 6.9 to 8.0 seconds. Music continues until 8.3 seconds.
+pixels = subprocess.check_output([
+    'ffmpeg', '-v', 'error', '-ss', '6.9', '-i', '.build/fades.mp4',
+    '-vf', 'scale=64:36', '-pix_fmt', 'rgb24', '-f', 'rawvideo', '-',
+])
+stride = 64 * 36 * 3
+levels = [sum(pixels[k:k + stride]) / stride for k in range(0, len(pixels), stride)]
+assert len(levels) == 42 and levels[0] > 80
+assert levels[0] * 0.3 < levels[16] < levels[0] * 0.7
+assert levels[30] > 1 and max(levels[33:]) < 1
+assert 0 < amplitude(fades, 440, 8.2) < amplitude(fades, 440, 8.0) < base * 0.25
+print('Passed crossfade, loop, fade-to-black and music tail checks')
+
+final_video = audio("finalVideo")
+assert amplitude(final_video, 880, 0.8) > 0.1
+assert amplitude(final_video, 880, 1.6) < 0.002
+assert amplitude(final_video, 440, 1.6) > 0.003
+print('Passed final video audio cutoff check')

@@ -59,6 +59,12 @@ struct Intro: Codable, Equatable {
     var duration = 3.0
 }
 
+struct FadeSettings: Codable, Equatable {
+    var crossfade = 3.0
+    var picture = 1.5
+    var tail = 0.4
+}
+
 struct Settings: Codable, Equatable {
     var minimum = 1
     var maximum = 4
@@ -68,6 +74,12 @@ struct Settings: Codable, Equatable {
     var zoom = 0.07
     var gap = 0.004
     var seed = 0
+    // Older projects have no fade settings.
+    private(set) var fades: FadeSettings?
+    var transitions: FadeSettings {
+        get { fades ?? FadeSettings() }
+        set { fades = newValue }
+    }
 }
 
 struct Slide: Codable, Identifiable, Equatable {
@@ -79,6 +91,8 @@ struct Slide: Codable, Identifiable, Equatable {
         if let intro { return intro.duration }
         return clips.filter(\.video).map { $0.seconds(settings) }.max() ?? settings.still
     }
+    // Manual edits may override the automatic grouping preference.
+    var hasRoom: Bool { intro == nil && clips.count < 4 }
     var options: [Arrangement] { Layout.options(clips) }
     mutating func autoLayout() {
         let choices = options
@@ -158,7 +172,7 @@ struct Project: Codable, Equatable {
     // Append first, then remove the source. Its slide may disappear and shift the destination.
     mutating func move(_ clipID: UUID, into slideID: UUID) -> Int? {
         guard let to = slides.firstIndex(where: { $0.id == slideID }),
-              slides[to].intro == nil, slides[to].clips.count < settings.maximum,
+              slides[to].hasRoom,
               let from = slides.firstIndex(where: { $0.clips.contains { $0.id == clipID } }),
               from != to, let clip = slides[from].clips.first(where: { $0.id == clipID }) else { return nil }
         order = .manual
@@ -218,6 +232,8 @@ struct Project: Codable, Equatable {
               (0...3).contains(s.dissolve), (0...0.2).contains(s.zoom),
               (0...0.02).contains(s.gap), (0...10000).contains(s.seed),
               (0...1).contains(p.duck ?? 0.25),
+              (0...60).contains(s.transitions.crossfade), (0...120).contains(s.transitions.picture),
+              (0...10).contains(s.transitions.tail),
               p.slides.enumerated().allSatisfy({ i, slide in
                   if let intro = slide.intro {
                       return i == 0 && slide.clips.isEmpty && (0.5...120).contains(intro.duration)
@@ -344,6 +360,18 @@ struct Timeline {
         let overlap: Double
         var end: Double { start + duration }
     }
+    struct Ending {
+        var picture = 0.0
+        var tail = 0.0
+        var total: Double { picture + tail }
+
+        func brightness(remaining: Double) -> Double {
+            guard picture > 0 else { return 1 }
+            let t = min(1, max(0, (remaining - tail) / picture))
+            return t * t * (3 - 2 * t)
+        }
+    }
+    private(set) var ending = Ending()
     var entries: [Entry] = []
     var duration: Double { entries.last?.end ?? 0 }
     init(_ project: Project) {
@@ -351,6 +379,13 @@ struct Timeline {
             let duration = slide.duration(project.settings)
             let overlap = min(project.settings.dissolve, duration * 0.4, (entries.last?.duration ?? 0) * 0.4)
             entries.append(Entry(start: (entries.last?.end ?? 0) - overlap, duration: duration, overlap: overlap))
+        }
+        let fades = project.settings.transitions
+        if let last = entries.last, fades.picture > 0 {
+            // Keep the opening dissolve intact, including on very short final clips.
+            let available = last.duration - last.overlap
+            let tail = project.music.isEmpty ? 0 : min(fades.tail, available / 3)
+            ending = Ending(picture: min(fades.picture, available - tail), tail: tail)
         }
     }
     func index(_ time: Double) -> Int {

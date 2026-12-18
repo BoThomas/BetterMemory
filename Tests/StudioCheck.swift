@@ -20,6 +20,32 @@ import SwiftUI
             try bitmap.representation(using:.png,properties:[:])!.write(to: URL(fileURLWithPath: ".build/" + name + ".png"))
         }
         try await snapshot("welcome")
+        let file = URL(fileURLWithPath: ".build/film.bettermemory")
+        precondition(editor.dropFiles([file]))
+        precondition(editor.project == p && editor.file == file && !editor.dirty)
+        func keyView(_ view: NSView) -> SlideKeys.KeyView? {
+            if let keys = view as? SlideKeys.KeyView { return keys }
+            for child in view.subviews {
+                if let keys = keyView(child) { return keys }
+            }
+            return nil
+        }
+        let keys = keyView(view)!
+        func arrow(_ code: UInt16) -> NSEvent {
+            NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.function, .numericPad],
+                timestamp: 0, windowNumber: win.windowNumber, context: nil, characters: "", charactersIgnoringModifiers: "",
+                isARepeat: false, keyCode: code)!
+        }
+        precondition(keys.handle(arrow(124)) && editor.selection == 1)
+        precondition(keys.handle(arrow(123)) && editor.selection == 0)
+        precondition(keys.handle(arrow(123)) && editor.selection == 0)
+        let field = NSTextView(frame: .zero)
+        view.addSubview(field)
+        precondition(win.makeFirstResponder(field))
+        precondition(!keys.handle(arrow(124)) && editor.selection == 0)
+        win.makeFirstResponder(nil)
+        field.removeFromSuperview()
+        editor.open(new: true)
         precondition(editor.dropFiles([p.media[0].url, p.media[3].url, p.music[0].url]))
         await editor.worker?.value
         precondition(editor.project.media.count == 2 && editor.project.music.count == 1)
@@ -109,7 +135,12 @@ import SwiftUI
         precondition(thumb.destination(for: outside, at: point, modifiers: [])?.action == .swap(.clip(p.media[0].id)))
         precondition(thumb.destination(for: outside, at: point, modifiers: .control)?.action == .add(p.slides[0].id))
         precondition(thumb.destination(for: .clip(p.media[0].id), at: point, modifiers: .control) == nil)
-        precondition(editor.move(p.media.last!.id, into: p.slides[0].id))
+        let single = SwapItem.slide(p.slides.last!.id)
+        let addLast = thumb.destination(for: single, at: point, modifiers: .control)!
+        precondition(addLast.source == outside && addLast.action == .add(p.slides[0].id))
+        precondition(thumb.perform(addLast))
+        precondition(editor.project.slides[0].clips.last == p.media.last!)
+        precondition(!editor.project.slides.contains { $0.id == single.id })
         precondition(editor.project.slides.count == 2 && editor.project.slides[0].clips.count == 4)
         try await snapshot("filled")
         let full = visibleSwaps().first(where: { $0.thumbnail?.id == p.slides[0].id })!
@@ -117,8 +148,11 @@ import SwiftUI
         precondition(!editor.move(p.media[3].id, into: p.slides[0].id))
         editor.undo()
         precondition(editor.project == p)
+        editor.edit { $0.settings.maximum = 1 }
         precondition(editor.move(p.media[3].id, into: p.slides[2].id))
         precondition(editor.selection == 1 && editor.slide?.id == p.slides[2].id)
+        precondition(editor.slide?.clips.last == video && editor.project.slides.count == 2)
+        editor.undo()
         editor.undo()
         precondition(editor.project == p)
         precondition(editor.exchange(.clip(p.media[0].id), .clip(p.media[1].id)))
@@ -134,6 +168,9 @@ import SwiftUI
         try await snapshot("ui")
         editor.chooseClip(p.media[0].id)
         try await snapshot("layout")
+        editor.select(p.slides.count - 1)
+        try await snapshot("ending")
+        editor.select(0)
         let photo = editor.preview.frame
         editor.select(1)
         editor.chooseClip(p.slides[1].clips[0].id)

@@ -228,6 +228,19 @@ final class Renderer {
         photos = photos.filter { active.contains($0.key) }
         streams = streams.filter { active.contains($0.key) }
         let current = try await renderSlide(i, elapsed: elapsed)
+        if single == nil, i == timeline.entries.count - 1, timeline.ending.picture > 0 {
+            // Include the complete composition (collage, title and month badge).
+            let remaining = timeline.duration - time
+            let level = timeline.ending.brightness(remaining: remaining)
+            if level < 1 {
+                if level == 0 { return CIImage(color: .black).cropped(to: bounds) }
+                return current.applyingFilter("CIColorMatrix", parameters: [
+                    "inputRVector": CIVector(x: level, y: 0, z: 0, w: 0),
+                    "inputGVector": CIVector(x: 0, y: level, z: 0, w: 0),
+                    "inputBVector": CIVector(x: 0, y: 0, z: level, w: 0)
+                ])
+            }
+        }
         guard blend else { return current }
         let previous = try await renderSlide(i-1, elapsed: time - timeline.entries[i-1].start)
         let t = elapsed / entry.overlap

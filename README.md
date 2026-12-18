@@ -6,7 +6,7 @@ Eine native macOS-App für Filme aus lokalen Fotos, Videos und Musik. SwiftUI, I
 
 1. Ziehe Fotos, Videos oder ganze Ordner aus dem Finder auf den Startbildschirm. Alternativ nutze **Ordner wählen** oder **Dateien wählen**. Beim Ordnerimport werden auch Unterordner durchsucht. BetterMemory beginnt mit der ältesten Aufnahme und erstellt sofort Slides. Weitere Ordner oder einzelne Dateien lassen sich über **+** hinzufügen.
 2. Ziehe einen oder mehrere Musiktitel aus dem Finder ins Fenster oder wähle **Musik hinzufügen**. Die Wiedergabeliste wiederholt sich bis zum Filmende.
-3. Mit der Leertaste die Vorschau starten oder pausieren. **Film exportieren** (⌘E) schreibt eine MP4 mit H.264, 30 Bildern pro Sekunde und bei vorhandenem Ton einer AAC-Tonspur. Zur Wahl stehen Full HD (1920 × 1080) und 4K UHD (3840 × 2160).
+3. Mit der Leertaste die Vorschau starten oder pausieren. Die Tasten ← und → wechseln zur vorherigen oder nächsten Slide. In Textfeldern bleibt die Cursorsteuerung erhalten. **Film exportieren** (⌘E) schreibt eine MP4 mit H.264, 30 Bildern pro Sekunde und bei vorhandenem Ton einer AAC-Tonspur. Zur Wahl stehen Full HD (1920 × 1080) und 4K UHD (3840 × 2160).
 
 ## Reihenfolge und Titelfolie
 
@@ -23,16 +23,23 @@ Eine neue Sortierung gruppiert alle Medien neu. Dasselbe passiert beim Hinzufüg
 - **Innerhalb einer Slide** ein Bild oder Video in der pausierten Vorschau auf ein anderes ziehen. Das geht auch in der Medienliste unter **Slide**.
 - **Eigene Slide erstellen** geht ohne Zusatztaste. Ziehe ein Foto oder Video aus der Vorschau oder der Medienliste auf das Plus zwischen zwei Miniaturen. Die grüne Linie zeigt die Einfügeposition. Auch vor der ersten Medien-Slide und am Ende gibt es eine Lücke. Eine bereits einzeln belegte Slide kannst du direkt im Filmstreifen in eine andere Lücke ziehen. Der Videoausschnitt bleibt erhalten. ⌘Z nimmt den gesamten Schritt zurück.
 - **Zum Tauschen zwischen Slides** das Bild aus der Vorschau oder Medienliste auf das gewünschte Teilbild einer Miniatur unten im Filmstreifen ziehen.
-- **Hinzufügen** geht mit ⌃ Ctrl. Beginne das Bild zu ziehen und halte dann Ctrl bis zum Loslassen auf der Ziel-Slide im Filmstreifen. Der grüne Rahmen markiert die Ziel-Slide. Das Bild zieht von der bisherigen Slide um. Wird diese leer, entfällt sie. Bei „Slide voll“ ist die unter **Film** eingestellte Höchstzahl erreicht und es ändert sich nichts.
+- **Hinzufügen** geht mit ⌃ Ctrl. Beginne das Bild zu ziehen und halte dann Ctrl bis zum Loslassen auf der Ziel-Slide im Filmstreifen. Der grüne Rahmen markiert die Ziel-Slide. Bei einer einzeln belegten Slide kannst du auch die Miniatur direkt aus dem Filmstreifen ziehen. Das Foto oder Video zieht auf die Ziel-Slide um. Die leere Slide entfällt automatisch. Manuell sind bis zu vier Medien erlaubt, auch wenn die Automatik auf weniger eingestellt ist. Bei „Slide voll“ bleibt der Film unverändert.
 - **Ganze Slides** im Filmstreifen aufeinanderziehen. Die Titelfolie bleibt am Anfang.
 
 Ein gestrichelter Rahmen zeigt die Quelle. Der goldene Rahmen mit Doppelpfeil markiert das Tauschziel. Erst beim Loslassen wechseln die beiden Elemente ihre Plätze. ⌘Z macht den Tausch rückgängig.
 
 ## Musik und Videoton
 
-Im Bereich **Musik** lässt sich die Reihenfolge der Titel ändern. Unter **Titel kürzen** gibst du pro Lied an, wie viele Sekunden am Anfang und Ende entfallen. Der Zuschnitt gilt auch für alle Wiederholungen. Die Musik blendet am Filmende aus.
+Im Bereich **Musik** lässt sich die Reihenfolge der Titel ändern. Unter **Titel kürzen** gibst du pro Lied an, wie viele Sekunden am Anfang und Ende entfallen. Der Zuschnitt gilt auch für alle Wiederholungen.
+Unter **Musik → Titel überblenden** stellst du die Überlappung in Sekunden ein (0 bis 60, Standard 3). Die beiden Titel werden mit einer Sinus- und Kosinuskurve gemischt. Das gilt auch beim Sprung vom letzten Titel zum ersten. Die Überblendung dauert höchstens die Hälfte des kürzeren zugeschnittenen Titels. 0 bedeutet einen direkten Wechsel.
 
 Bei neuen Projekten ist der Videoton eingeschaltet. Er wird je Ausschnitt sanft ein- und ausgeblendet. Solange Videoton zu hören ist, sinkt die Musik standardmäßig auf 25 Prozent. Der Regler **Musik bei Videoton** passt die verbleibende Lautstärke an. 100 Prozent lässt die Musik unverändert. **Lautstärke angleichen** passt den Pegel anhand des Effektivwerts und der Spitzen des Ausschnitts an. Die Verstärkung ist auf das Achtfache begrenzt. Bei sehr leisen Ausschnitten entstehen dafür vorübergehend lokale Audiodateien. Projekte aus Version 1.0 behalten ihren stummen Videoton, bis du ihn unter **Musik** aktivierst.
+
+## Filmende
+
+Unter **Film → Filmende** oder bei der letzten Slide stellst du mit **Bild ausblenden** die Dauer des Übergangs zu Schwarz ein (Standard 1,5 Sekunden). Mit **Musiknachlauf** bestimmst du, wie lange die Musik auf schwarzem Bild ausklingt (Standard 0,4 Sekunden). Der Videoton endet spätestens mit dem Bild. **Filmende ansehen** spielt den Schluss direkt ab.
+
+Die Filmlänge bleibt gleich. Bei kurzen letzten Slides werden die Zeiten so begrenzt, dass die Eingangsüberblendung erhalten bleibt. Die tatsächlich verwendeten Zeiten stehen unter den Feldern. Bei 0 Sekunden Bildausblendung entfällt die Schlussblende. Ältere Projekte ohne gespeicherte Werte verwenden die neuen Standardzeiten.
 
 ## Feinschliff
 
@@ -46,7 +53,7 @@ Bei neuen Projekten ist der Videoton eingeschaltet. Er wird je Ausschnitt sanft 
 
 Beim Schließen des Fensters und beim Beenden mit ⌘Q fragt BetterMemory bei ungesicherten Änderungen nach. Mit **Abbrechen** bleibt das Projekt geöffnet.
 
-⌘S sichert eine kompakte `.bettermemory`-Datei. Mit ⌘O oder per Doppelklick lässt sie sich wieder öffnen. Die Datei enthält Einstellungen, Schnittdaten und absolute lokale Dateipfade. Die referenzierten Originale müssen am selben Ort verfügbar bleiben. Bei Änderungen wird zusätzlich ein letzter Entwurf unter `~/Library/Application Support/BetterMemory/Entwurf.bettermemory` abgelegt. Er lässt sich über das Ablage-Menü laden. Für mehrere Projekte jeweils eigene Dateien sichern.
+⌘S sichert eine kompakte `.bettermemory`-Datei. Ziehe eine einzelne Projektdatei auf den Startbildschirm oder ins geöffnete Fenster, um sie zu laden. Auch ⌘O und Doppelklick öffnen die Datei. Die Datei enthält Einstellungen, Schnittdaten und absolute lokale Dateipfade. Die referenzierten Originale müssen am selben Ort verfügbar bleiben. Bei Änderungen wird zusätzlich ein letzter Entwurf unter `~/Library/Application Support/BetterMemory/Entwurf.bettermemory` abgelegt. Er lässt sich über das Ablage-Menü laden. Für mehrere Projekte jeweils eigene Dateien sichern.
 
 Die Vorschau arbeitet in reduzierter Auflösung. Der Export berechnet alle Bilder in der Zielauflösung und ersetzt eine vorhandene Zieldatei erst nach erfolgreichem Abschluss. Lesbare Formate hängen von den auf dem Mac verfügbaren Decodern ab, zum Beispiel JPEG, HEIC, PNG, MOV, MP4, M4A, WAV und MP3. Geschützte Streaming-Titel sind ungeeignet.
 
