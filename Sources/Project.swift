@@ -1,0 +1,237 @@
+import Foundation
+import CoreGraphics
+
+struct Problem: LocalizedError {
+    var errorDescription: String?
+    init(_ text: String) { errorDescription = text }
+}
+
+struct Clip: Codable, Identifiable, Equatable {
+    var id = UUID()
+    var url: URL
+    var aspect: Double
+    var duration: Double? = nil
+    var start = 0.0
+    var length: Double? = nil
+    var video: Bool { duration != nil }
+    func seconds(_ settings: Settings) -> Double {
+        guard let duration else { return settings.still }
+        return min(duration - start, length ?? settings.video)
+    }
+}
+
+struct Song: Codable, Identifiable, Equatable {
+    var id = UUID()
+    var url: URL
+    var duration: Double
+}
+
+struct Settings: Codable, Equatable {
+    var minimum = 1
+    var maximum = 4
+    var still = 4.0
+    var video = 8.0
+    var dissolve = 0.8
+    var zoom = 0.07
+    var gap = 0.004
+    var seed = 0
+}
+
+struct Slide: Codable, Identifiable, Equatable {
+    var id = UUID()
+    var clips: [Clip]
+    var layout = 0
+    func duration(_ settings: Settings) -> Double {
+        clips.filter(\.video).map { $0.seconds(settings) }.max() ?? settings.still
+    }
+    var options: [Arrangement] { Layout.options(clips) }
+    var frames: [CGRect] {
+        let options = self.options
+        return options[layout % options.count].rects
+    }
+}
+
+struct Project: Codable, Equatable {
+    var version = 1
+    var settings = Settings()
+    var slides: [Slide] = []
+    var music: [Song] = []
+    var media: [Clip] { slides.flatMap(\.clips) }
+
+    mutating func arrange(_ clips: [Clip], shuffleLayouts: Bool = false) {
+        if shuffleLayouts { settings.seed = (settings.seed + 1) % 10000 }
+        slides = Layout.plan(clips, settings)
+    }
+
+    mutating func remove(_ id: UUID) {
+        guard let index = slides.firstIndex(where: { $0.clips.contains { $0.id == id } }) else { return }
+        slides[index].clips.removeAll { $0.id == id }
+        slides[index].layout = 0
+        if slides[index].clips.isEmpty { slides.remove(at: index) }
+    }
+
+    mutating func swap(_ a: UUID, _ b: UUID) {
+        if let i = slides.firstIndex(where: { $0.id == a }),
+           let j = slides.firstIndex(where: { $0.id == b }) {
+            slides.swapAt(i, j)
+            return
+        }
+        guard let i = slides.firstIndex(where: { $0.clips.contains { $0.id == a } }),
+              let j = slides.firstIndex(where: { $0.clips.contains { $0.id == b } }),
+              let x = slides[i].clips.firstIndex(where: { $0.id == a }),
+              let y = slides[j].clips.firstIndex(where: { $0.id == b }) else { return }
+        let tmp = slides[i].clips[x]
+        slides[i].clips[x] = slides[j].clips[y]
+        slides[j].clips[y] = tmp
+    }
+
+    static func read(_ url: URL) throws -> Project {
+        let p = try JSONDecoder().decode(Project.self, from: Data(contentsOf: url))
+        let s = p.settings
+        let ids = p.slides.map(\.id) + p.media.map(\.id) + p.music.map(\.id)
+        guard p.version == 1, Set(ids).count == ids.count,
+              (1...4).contains(s.maximum), (1...s.maximum).contains(s.minimum),
+              (0.5...120).contains(s.still), (0.1...3600).contains(s.video),
+              (0...3).contains(s.dissolve), (0...0.2).contains(s.zoom),
+              (0...0.02).contains(s.gap), (0...10000).contains(s.seed),
+              p.slides.allSatisfy({ (1...4).contains($0.clips.count) && $0.layout >= 0 }),
+              p.media.allSatisfy({ c in
+                  c.url.isFileURL && c.aspect > 0 && c.aspect < 10000 && c.start >= 0 &&
+                  (c.duration.map { $0 > c.start && $0 < 864000 } ?? true) && (c.length ?? 1) > 0
+              }), p.music.allSatisfy({ $0.url.isFileURL && $0.duration >= 0.1 && $0.duration < 864000 })
+        else { throw Problem("Das Projekt enthält ungültige Daten oder benötigt eine neuere Version.") }
+        return p
+    }
+}
+
+struct Arrangement {
+    var rects: [CGRect]
+    var loss: Double
+}
+
+enum Layout {
+    static let canvas = CGRect(x: 0, y: 0, width: 16, height: 9)
+
+    // Split the frame recursively, giving each group its ideal width or height.
+    indirect enum Tree {
+        case tile
+        case split(Bool, Tree, Tree)
+        var count: Int {
+            switch self {
+            case .tile: return 1
+            case let .split(_, a, b): return a.count + b.count
+            }
+        }
+        func aspect(_ ratios: ArraySlice<Double>) -> Double {
+            switch self {
+            case .tile: return ratios.first!
+            case let .split(horizontal, a, b):
+                let x = a.aspect(ratios.prefix(a.count)), y = b.aspect(ratios.dropFirst(a.count))
+                return horizontal ? x + y : x * y / (x + y)
+            }
+        }
+        func frames(_ box: CGRect, _ ratios: ArraySlice<Double>) -> [CGRect] {
+            switch self {
+            case .tile: return [box]
+            case let .split(horizontal, a, b):
+                let left = ratios.prefix(a.count), right = ratios.dropFirst(a.count)
+                let x = a.aspect(left), y = b.aspect(right)
+                let ideal = (horizontal ? x : y) / (x + y)
+                let balanced = Double(a.count) / Double(count)
+                let fraction = max(balanced * 0.74, min(1 - (1 - balanced) * 0.74, ideal * 0.75 + balanced * 0.25))
+                let (r1, r2) = box.divided(atDistance: (horizontal ? box.width : box.height) * fraction,
+                                          from: horizontal ? .minXEdge : .minYEdge)
+                return a.frames(r1, left) + b.frames(r2, right)
+            }
+        }
+    }
+
+    static let trees: [[Tree]] = {
+        let t = Tree.tile
+        func row(_ a: Tree, _ b: Tree) -> Tree { .split(true, a, b) }
+        func col(_ a: Tree, _ b: Tree) -> Tree { .split(false, a, b) }
+        let h = row(t,t), v = col(t,t)
+        return [[], [t], [h, v], [row(t,v), row(v,t), row(t,h), col(t,h), col(h,t)],
+                [col(h,h), row(v,v), row(h,h), row(t,col(t,v)), row(col(t,v),t),
+                 row(t,col(t,h)), row(col(h,t),t), row(h,v), row(v,h)]]
+    }()
+
+    static func options(_ clips: [Clip]) -> [Arrangement] {
+        let ratios = clips.map { min(5, max(0.2, $0.aspect)) }[...]
+        return trees[clips.count].map { tree in
+            let rects = tree.frames(canvas, ratios)
+            let loss = zip(rects, ratios).reduce(0.0) { total, pair in
+                let ratio = pair.0.width / pair.0.height / pair.1
+                return total + pow(1 - min(ratio, 1 / ratio), 1.4)
+            }
+            return Arrangement(rects: rects, loss: loss)
+        }
+    }
+
+    // Dynamic programming keeps the file order and accounts for the next groups too.
+    static func plan(_ clips: [Clip], _ s: Settings) -> [Slide] {
+        let n = clips.count
+        var costs = Array(repeating: Double.infinity, count: n + 1)
+        var picks = Array(repeating: (1, 0), count: n)
+        costs[n] = 0
+        for i in (0..<n).reversed() {
+            let maxCount = min(n - i, s.maximum)
+            for count in min(s.minimum, maxCount)...maxCount {
+                let group = Array(clips[i..<(i + count)])
+                let videos = group.filter(\.video).count
+                let preference = [3,1,4,2,1,3,2,4,1,2,3][(i * 7 + s.seed) % 11]
+                for (j, option) in options(group).enumerated() {
+                    let variation = Double((i * 37 + j * 13 + s.seed * 7) % 19) * 0.003
+                    var cost = costs[i + count] + option.loss + 0.13 + variation
+                    if preference == count { cost -= 0.13 * Double(count) }
+                    if count < s.minimum { cost += 2 }
+                    if count > 1 { cost += Double(videos) * 1.5 }
+                    if cost < costs[i] {
+                        costs[i] = cost
+                        picks[i] = (count, j)
+                    }
+                }
+            }
+        }
+        var result: [Slide] = []
+        var index = 0
+        while index < n {
+            let (count, layout) = picks[index]
+            result.append(Slide(clips: Array(clips[index..<(index + count)]), layout: layout))
+            index += count
+        }
+        return result
+    }
+}
+
+struct Timeline {
+    struct Entry {
+        let start: Double
+        let duration: Double
+        let overlap: Double
+        var end: Double { start + duration }
+    }
+    var entries: [Entry] = []
+    var duration: Double { entries.last?.end ?? 0 }
+    init(_ project: Project) {
+        for slide in project.slides {
+            let duration = slide.duration(project.settings)
+            let overlap = min(project.settings.dissolve, duration * 0.4, (entries.last?.duration ?? 0) * 0.4)
+            entries.append(Entry(start: (entries.last?.end ?? 0) - overlap, duration: duration, overlap: overlap))
+        }
+    }
+    func index(_ time: Double) -> Int {
+        var low = 0, high = entries.count
+        while low + 1 < high {
+            let mid = (low + high) / 2
+            if entries[mid].start <= time { low = mid } else { high = mid }
+        }
+        return low
+    }
+}
+
+func timestamp(_ seconds: Double) -> String {
+    let n = max(0, Int(seconds))
+    return n >= 3600 ? String(format: "%d:%02d:%02d", n / 3600, n / 60 % 60, n % 60)
+                     : String(format: "%d:%02d", n / 60, n % 60)
+}
