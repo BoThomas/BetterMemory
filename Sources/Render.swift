@@ -99,12 +99,27 @@ final class Renderer {
             let extent = source.extent
             let forward = (index + i).isMultiple(of: 2)
             let motion = clip.video ? 0 : settings.zoom * (forward ? progress : 1 - progress)
-            let factor = max(rect.width / extent.width, rect.height / extent.height) * (1 + motion)
-            let x = rect.midX - extent.midX * factor
-            let y = rect.midY - extent.midY * factor
-            let transform = CGAffineTransform(a: factor, b: 0, c: 0, d: factor, tx: x, ty: y)
-            let tile = source.clampedToExtent().transformed(by: transform).cropped(to: rect)
-            image = tile.composited(over: image)
+            let fill = max(rect.width / extent.width, rect.height / extent.height)
+            let fit = min(rect.width / extent.width, rect.height / extent.height)
+            func centered(_ factor: Double) -> CGAffineTransform {
+                CGAffineTransform(a: factor, b: 0, c: 0, d: factor,
+                                  tx: rect.midX - extent.midX * factor, ty: rect.midY - extent.midY * factor)
+            }
+            // Avoid cutting most of a portrait or panorama out of a wide or tall slot.
+            if fit / fill < 0.58 {
+                let shrink = 180 / bounds.height
+                let background = source.clampedToExtent().transformed(by: centered(fill))
+                    .transformed(by: CGAffineTransform(scaleX: shrink, y: shrink))
+                    .applyingGaussianBlur(sigma: 7)
+                    .transformed(by: CGAffineTransform(scaleX: 1 / shrink, y: 1 / shrink))
+                    .applyingFilter("CIColorControls", parameters: [kCIInputBrightnessKey: -0.22, kCIInputSaturationKey: 0.65])
+                    .cropped(to: rect)
+                let tile = source.transformed(by: centered(fit * (1 + motion))).cropped(to: rect)
+                image = tile.composited(over: background).composited(over: image)
+            } else {
+                let tile = source.clampedToExtent().transformed(by: centered(fill * (1 + motion))).cropped(to: rect)
+                image = tile.composited(over: image)
+            }
         }
         return image
     }

@@ -97,7 +97,11 @@ final class Editor: ObservableObject {
     private var group: String?
     private var lastChange = Date.distantPast
     private var saved = Project()
-    private let recovery = URL.applicationSupportDirectory.appending(path: "BetterMemory/Entwurf.bettermemory")
+    private let recovery: URL
+
+    init(recovery: URL = URL.applicationSupportDirectory.appending(path: "BetterMemory/Entwurf.bettermemory")) {
+        self.recovery = recovery
+    }
 
     var empty: Bool { project.slides.isEmpty }
     var busy: Bool { operation != nil }
@@ -109,6 +113,7 @@ final class Editor: ObservableObject {
     var title: String { (file?.deletingPathExtension().lastPathComponent ?? "Unbenannt") + (dirty ? " •" : "") }
 
     func pause() {
+        guard playing else { return }
         preview.stop()
         playing = false
     }
@@ -196,6 +201,7 @@ final class Editor: ObservableObject {
         else { select(index) }
     }
     func importFiles(music: Bool = false, folder: Bool = false) {
+        guard !busy else { return }
         pause()
         let panel = NSOpenPanel()
         panel.canChooseDirectories = folder
@@ -250,6 +256,7 @@ final class Editor: ObservableObject {
     }
     @discardableResult
     func save(as new: Bool = false) -> Bool {
+        guard !busy else { return false }
         pause()
         var dest = file
         if new || dest == nil {

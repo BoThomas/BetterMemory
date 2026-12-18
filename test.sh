@@ -16,3 +16,5 @@ mkdir -p .build/fixtures
 )
 swiftc "${flags[@]}" Sources/{Project,Media,Render,Export}.swift Tests/Check.swift -o .build/check
 .build/check
+swiftc "${flags[@]}" Sources/{Editor,Export,Inspector,Media,Project,Render,Studio}.swift Tests/StudioCheck.swift -o .build/uitest
+.build/uitest

@@ -174,14 +174,17 @@ enum Layout {
         var costs = Array(repeating: Double.infinity, count: n + 1)
         var picks = Array(repeating: (1, 0), count: n)
         costs[n] = 0
+        // Repeatable variation without a short, visible pattern in same-format albums.
+        var random = UInt64(s.seed) + 1
         for i in (0..<n).reversed() {
+            random = random &* 6364136223846793005 &+ 1442695040888963407
+            let preference = [1, 2, 3, 4, 1, 2, 3, 4, 1, 2, 3][Int(random >> 32) % 11]
             let maxCount = min(n - i, s.maximum)
             for count in min(s.minimum, maxCount)...maxCount {
                 let group = Array(clips[i..<(i + count)])
                 let videos = group.filter(\.video).count
-                let preference = [3,1,4,2,1,3,2,4,1,2,3][(i * 7 + s.seed) % 11]
                 for (j, option) in options(group).enumerated() {
-                    let variation = Double((i * 37 + j * 13 + s.seed * 7) % 19) * 0.003
+                    let variation = Double((Int(random >> 24) + j * 13) % 19) * 0.003
                     var cost = costs[i + count] + option.loss + 0.13 + variation
                     if preference == count { cost -= 0.13 * Double(count) }
                     if count < s.minimum { cost += 2 }

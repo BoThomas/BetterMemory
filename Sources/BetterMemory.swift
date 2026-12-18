@@ -22,6 +22,7 @@ struct BetterMemory: App {
             CommandGroup(replacing: .newItem) {
                 Button("Neuer Film") { editor.open(new: true) }.keyboardShortcut("n")
                 Button("Projekt öffnen …") { editor.open() }.keyboardShortcut("o")
+                Button("Letzten Entwurf laden") { editor.open(draft: true) }.disabled(!editor.hasDraft)
                 Divider()
                 Button("Ordner hinzufügen …") { editor.importFiles(folder: true) }.keyboardShortcut("i")
                 Button("Medien hinzufügen …") { editor.importFiles() }.keyboardShortcut("i", modifiers: [.command, .shift])

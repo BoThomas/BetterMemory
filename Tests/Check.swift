@@ -15,6 +15,7 @@ struct Check {
         var project = Project()
         project.arrange(clips)
         precondition(project.media == clips)
+        precondition(Set(project.slides.map { $0.clips.count }) == [1, 2, 3, 4])
         print("1000 files:", project.slides.count, "slides", Set(project.slides.map { $0.clips.count }))
         for slide in project.slides {
             let rects = slide.frames
@@ -60,7 +61,7 @@ struct Check {
         for t in [0.0, 1.5, 2.0, 1.8, 3.2] { print("Preview",t); _ = try await r.preview(t) }
         for width in [1920,3840] {
             let out = folder.deletingLastPathComponent().appendingPathComponent("film-\(width).mp4")
-            try await Movie.write(project, to: out, width: width) { print("Export", $0) }
+            try await Movie.write(project, to: out, width: width) { _ in }
             let asset = AVURLAsset(url: out)
             let duration = try await asset.load(.duration)
             let video = try await asset.loadTracks(withMediaType: .video).first!
@@ -70,5 +71,20 @@ struct Check {
             precondition(size.width == Double(width))
             print("Passed:", width, duration.seconds)
         }
+        let silent = folder.deletingLastPathComponent().appendingPathComponent("portrait.mp4")
+        let portrait = Project(settings: Settings(still: 0.5), slides: [Slide(clips: [clips[0]])])
+        try await Movie.write(portrait, to: silent, width: 1920) { _ in }
+        let silentTracks = try await AVURLAsset(url: silent).loadTracks(withMediaType: .audio)
+        precondition(silentTracks.isEmpty)
+        let before = try Data(contentsOf: silent)
+        var broken = portrait
+        broken.slides[0].clips[0].url = folder.appendingPathComponent("missing.jpg")
+        do {
+            try await Movie.write(broken, to: silent, width: 1920) { _ in }
+            fatalError("Missing source was accepted")
+        } catch is Problem {}
+        let after = try Data(contentsOf: silent)
+        precondition(before == after)
+        print("Passed silent export and failed overwrite checks")
     }
 }
