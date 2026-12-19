@@ -26,7 +26,7 @@ struct SwapSurface: NSViewRepresentable {
         view.item = item
         view.thumbnail = thumbnail
         view.name = name
-        view.toolTip = name + (item.isSlide ? " · Auf eine andere Slide ziehen" : " · Zum Tauschen auf ein anderes Bild ziehen")
+        view.toolTip = name + (item.isSlide ? L(" · Auf eine andere Slide ziehen") : L(" · Zum Tauschen auf ein anderes Bild ziehen"))
         view.setAccessibilityLabel(name)
     }
 }
@@ -45,7 +45,7 @@ struct SlideGap: NSViewRepresentable {
 }
 
 final class SwapView: NSView, NSDraggingSource {
-    private static let type = NSPasteboard.PasteboardType("de.bothomas.bettermemory.swap")
+    private static let type = NSPasteboard.PasteboardType("app.bettermemory.mac.swap")
     weak var editor: Editor?
     var item: SwapItem?
     var gap: Int?
@@ -91,7 +91,7 @@ final class SwapView: NSView, NSDraggingSource {
     override func menu(for event: NSEvent) -> NSMenu? {
         guard item != nil else { return nil }
         let menu = NSMenu()
-        let entry = menu.addItem(withTitle: item?.isSlide == true ? "Slide entfernen" : "Aus dem Film entfernen",
+        let entry = menu.addItem(withTitle: item?.isSlide == true ? L("Slide entfernen") : L("Aus dem Film entfernen"),
                                  action: #selector(removeItem), keyEquivalent: "")
         entry.target = self
         return menu
@@ -223,13 +223,13 @@ final class SwapView: NSView, NSDraggingSource {
         let text: String
         switch highlight?.action {
         case .add:
-            text = "+  Hinzufügen"
+            text = L("+  Hinzufügen")
             color = NSColor(srgbRed: 0.55, green: 0.93, blue: 0.75, alpha: 1)
         case .full:
-            text = "Slide voll"
+            text = L("Slide voll")
             color = NSColor(srgbRed: 1, green: 0.54, blue: 0.48, alpha: 1)
         default:
-            text = rect.width > 98 ? "↔  Tauschen" : "↔"
+            text = rect.width > 98 ? L("↔  Tauschen") : "↔"
             color = NSColor(srgbRed: 1, green: 0.74, blue: 0.4, alpha: 1)
         }
         NSColor.black.withAlphaComponent(0.35).setFill()

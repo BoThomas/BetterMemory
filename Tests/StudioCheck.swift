@@ -5,6 +5,14 @@ import SwiftUI
         setbuf(stdout, nil)
         app.setActivationPolicy(.accessory)
         app.finishLaunching()
+        let language = UserDefaults.standard.string(forKey: "TestLanguage")!
+        let english = language == "en"
+        precondition(Bundle.main.preferredLocalizations.first == language)
+        precondition(L(Panel.bookends.rawValue) == (english ? "Start & End" : "Anfang & Ende"))
+        precondition(L(MediaOrder.oldest.rawValue) == (english ? "Oldest first" : "Älteste zuerst"))
+        precondition(L("Slide %ld von %ld", 1, 2) == (english ? "Slide 1 of 2" : "Slide 1 von 2"))
+        precondition(Intro().text == (english ? "My Movie" : "Mein Film"))
+        print("Testing", language)
         let editor = Editor(recovery: URL(fileURLWithPath: ".build/draft.bettermemory"))
         let p = try Project.read(URL(fileURLWithPath: ".build/film.bettermemory"))
         let win = NSWindow(contentRect: NSRect(x: 0,y: 0,width: 1150,height: 800),styleMask: [.titled,.resizable], backing: .buffered,defer: false)
@@ -17,7 +25,7 @@ import SwiftUI
             let rect = view.bounds
             let bitmap = view.bitmapImageRepForCachingDisplay(in:rect)!
             view.cacheDisplay(in:rect,to:bitmap)
-            try bitmap.representation(using:.png,properties:[:])!.write(to: URL(fileURLWithPath: ".build/" + name + ".png"))
+            try bitmap.representation(using:.png,properties:[:])!.write(to: URL(fileURLWithPath: ".build/" + language + "-" + name + ".png"))
         }
         try await snapshot("welcome")
         let file = URL(fileURLWithPath: ".build/film.bettermemory")
@@ -162,14 +170,19 @@ import SwiftUI
         precondition(editor.project.slides[0] == p.slides[2])
         editor.undo()
         editor.edit(focus: 0) { $0.setIntro(Intro(text: "Sommer\nam Meer")) }
+        editor.tab = .bookends
+        win.setContentSize(NSSize(width: 940, height: 640))
         try await snapshot("intro")
+        precondition(editor.project.intro?.text == "Sommer\nam Meer")
+        win.setContentSize(NSSize(width: 1150, height: 800))
         precondition(visibleSwaps().filter { $0.thumbnail != nil }.count == 3)
         editor.undo()
+        editor.tab = .film
         try await snapshot("ui")
         editor.chooseClip(p.media[0].id)
         try await snapshot("layout")
         editor.select(p.slides.count - 1)
-        editor.tab = .ending
+        editor.tab = .bookends
         try await snapshot("ending")
         let frame = editor.preview.frame
         let position = editor.preview.position

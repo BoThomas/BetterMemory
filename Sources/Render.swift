@@ -15,14 +15,16 @@ private final class VideoStream {
     init(_ url: URL, start: Double) async throws {
         let asset = AVURLAsset(url: url)
         guard let track = try await asset.loadTracks(withMediaType: .video).first else {
-            throw Problem("Video fehlt – \(url.lastPathComponent)")
+            throw Problem(L("Video fehlt – %@", url.lastPathComponent))
         }
-        let (t, range) = try await track.load(.preferredTransform, .timeRange)
+        let (t, range, traits) = try await track.load(.preferredTransform, .timeRange, .mediaCharacteristics)
         transform = t
         origin = range.start.seconds
         reader = try AVAssetReader(asset: asset)
+        // Preserve the HDR signal until the per-tile conversion, including on iPhone HLG clips.
+        let format = traits.contains(.containsHDRVideo) ? kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange : kCVPixelFormatType_32BGRA
         output = AVAssetReaderTrackOutput(track: track, outputSettings: [
-            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA
+            kCVPixelBufferPixelFormatTypeKey as String: format
         ])
         output.alwaysCopiesSampleData = false
         reader.add(output)
@@ -31,19 +33,34 @@ private final class VideoStream {
         next = output.copyNextSampleBuffer()
     }
 
+    // Convert each HDR tile before compositing. Otherwise Core Image can apply
+    // the video's tone curve to the whole collage during a dissolve or fade.
+    private static func sdrFrame(_ buffer: CVPixelBuffer) -> CIImage {
+        guard #available(macOS 15, *) else {
+            return CIImage(cvPixelBuffer: buffer, options: [.toneMapHDRtoSDR: true])
+        }
+        let source = CIImage(cvPixelBuffer: buffer, options: [.toneMapHDRtoSDR: false])
+        guard source.colorSpace?.isHDR() == true else { return source }
+        // Fixed shoulder for both HLG and PQ in the renderer's sRGB working space.
+        // Bound specular highlights before any opacity/brightness operations.
+        return source.applyingFilter("CIToneMapHeadroom", parameters: [
+            "inputSourceHeadroom": 2.0, "inputTargetHeadroom": 1.0
+        ]).applyingFilter("CIColorClamp")
+    }
+
     func image(_ time: Double) throws -> CIImage {
         position = time
         while let sample = next, last == nil || sample.presentationTimeStamp.seconds <= time + origin + 0.00001 {
             if let buffer = sample.imageBuffer {
-                let frame = CIImage(cvPixelBuffer: buffer)
+                let frame = Self.sdrFrame(buffer)
                 // Track matrices use top-left coordinates, Core Image uses bottom-left.
                 let flip = CGAffineTransform(scaleX: 1, y: -1)
                 last = frame.transformed(by: flip.concatenating(transform).concatenating(flip))
             }
             next = output.copyNextSampleBuffer()
         }
-        if reader.status == .failed { throw reader.error ?? Problem("Videofehler") }
-        guard let last else { throw Problem("Kein Videobild an dieser Position.") }
+        if reader.status == .failed { throw reader.error ?? Problem(L("Videofehler")) }
+        guard let last else { throw Problem(L("Kein Videobild an dieser Position.")) }
         return last
     }
     deinit { reader.cancelReading() }
@@ -87,7 +104,7 @@ final class Renderer {
         guard let ctx = CGContext(data: nil, width: Int(bounds.width), height: Int(bounds.height),
                                   bitsPerComponent: 8, bytesPerRow: 0, space: color,
                                   bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
-        else { throw Problem("Titelfolie kann nicht gezeichnet werden.") }
+        else { throw Problem(L("Titelfolie kann nicht gezeichnet werden.")) }
         let style = NSMutableParagraphStyle()
         style.alignment = .center
         style.lineBreakMode = .byWordWrapping
@@ -110,7 +127,7 @@ final class Renderer {
             }
             size *= 0.88
         }
-        guard let overlay = ctx.makeImage() else { throw Problem("Titelfolie fehlt.") }
+        guard let overlay = ctx.makeImage() else { throw Problem(L("Titelfolie fehlt.")) }
         let result = CIImage(cgImage: overlay).composited(over: background)
         titleImage = result
         return result
@@ -128,7 +145,7 @@ final class Renderer {
         let h = ceil((CGFloat(labels.count) * 47 + 26) * unit)
         guard let ctx = CGContext(data: nil, width: Int(w), height: Int(h), bitsPerComponent: 8, bytesPerRow: 0,
                                   space: color, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
-        else { throw Problem("Monat kann nicht eingeblendet werden.") }
+        else { throw Problem(L("Monat kann nicht eingeblendet werden.")) }
         let radius = unit * 15
         ctx.setFillColor(red: 0.035, green: 0.04, blue: 0.055, alpha: 0.64)
         ctx.addPath(CGPath(roundedRect: CGRect(x: 0, y: 0, width: w, height: h),
@@ -138,7 +155,7 @@ final class Renderer {
             ctx.textPosition = CGPoint(x: w - widths[i] - 26 * unit, y: h - CGFloat(49 + 47 * i) * unit)
             CTLineDraw(line, ctx)
         }
-        guard let cg = ctx.makeImage() else { throw Problem("Monat kann nicht gezeichnet werden.") }
+        guard let cg = ctx.makeImage() else { throw Problem(L("Monat kann nicht gezeichnet werden.")) }
         return CIImage(cgImage: cg).transformed(by: CGAffineTransform(
             translationX: (bounds.width - w - 56 * unit).rounded(),
             y: (bounds.height - h - 48 * unit).rounded()))
@@ -252,7 +269,7 @@ final class Renderer {
     func preview(_ time: Double, single: Int? = nil) async throws -> CGImage {
         let image = try await frame(time, single: single)
         guard let cg = context.createCGImage(image, from: bounds, format: .BGRA8, colorSpace: color)
-        else { throw Problem("Vorschau konnte nicht berechnet werden.") }
+        else { throw Problem(L("Vorschau konnte nicht berechnet werden.")) }
         return cg
     }
 }

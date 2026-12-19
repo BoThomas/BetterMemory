@@ -32,7 +32,8 @@ struct Check {
         precondition(months.monthLabels().isEmpty)
         months.showMonths = true
         months.setIntro(Intro())
-        precondition(months.monthLabels() == [1: ["März 2020"], 3: ["November 2023"]])
+        precondition(months.monthLabels(locale: Locale(identifier: "en"))[1] == ["March 2020"])
+        precondition(months.monthLabels(locale: Locale(identifier: "de")) == [1: ["März 2020"], 3: ["November 2023"]])
         precondition(months.move(newest.id, into: months.slides[2].id) == 2)
         precondition(months.monthLabels()[2] == ["November 2023"])
         var manual = Project(slides: [
@@ -143,6 +144,7 @@ struct Check {
         print("Passed silent export and failed overwrite checks")
 
         let dir = folder.deletingLastPathComponent()
+        try await checkColor(in: dir)
         var clip = try await Media.clip(dir.appendingPathComponent("tone.mp4"))
         clip.start = 0.4
         clip.length = 1.8

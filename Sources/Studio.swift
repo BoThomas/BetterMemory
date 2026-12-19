@@ -72,7 +72,7 @@ struct StudioContent: View {
                     .strokeBorder(Color.honey, style: StrokeStyle(lineWidth: 3, dash: [9, 5]))
                     .padding(9)
                     .overlay {
-                        Label("Zum Öffnen oder Hinzufügen loslassen", systemImage: "arrow.down.circle.fill")
+                        Label(L("Zum Öffnen oder Hinzufügen loslassen"), systemImage: "arrow.down.circle.fill")
                             .font(.headline).foregroundStyle(Color.desk).padding(14).background(Color.honey, in: Capsule())
                     }
                     .allowsHitTesting(false)
@@ -88,22 +88,22 @@ struct Welcome: View {
             Spacer()
             Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 116, height: 116)
             Text("BetterMemory").font(.system(size: 36, weight: .semibold, design: .rounded))
-            Text("Ziehe Fotos, Videos, Ordner oder ein BetterMemory-Projekt hierher.")
+            Text(L("Ziehe Fotos, Videos, Ordner oder ein BetterMemory-Projekt hierher."))
                 .foregroundStyle(.secondary).font(.title3)
             HStack(spacing: 12) {
-                Button { editor.importFiles(folder: true) } label: { Label("Ordner wählen", systemImage: "folder") }
+                Button { editor.importFiles(folder: true) } label: { Label(L("Ordner wählen"), systemImage: "folder") }
                     .buttonStyle(WelcomeButton(primary: true))
-                Button { editor.importFiles() } label: { Label("Dateien wählen", systemImage: "photo.on.rectangle") }
+                Button { editor.importFiles() } label: { Label(L("Dateien wählen"), systemImage: "photo.on.rectangle") }
                     .buttonStyle(WelcomeButton(primary: false))
             }.padding(.top, 10)
             HStack(spacing: 18) {
-                Button("Projekt öffnen …") { editor.open() }
+                Button(L("Projekt öffnen …")) { editor.open() }
                 if editor.hasDraft {
-                    Button("Entwurf laden") { editor.open(draft: true) }
+                    Button(L("Entwurf laden")) { editor.open(draft: true) }
                 }
             }.buttonStyle(.plain).foregroundStyle(Color.honey)
             Spacer()
-            Label("Alle Medien bleiben auf deinem Mac.", systemImage: "lock")
+            Label(L("Alle Medien bleiben auf deinem Mac."), systemImage: "lock")
                 .font(.callout).foregroundStyle(.secondary).padding(.bottom, 28)
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
          .background(RadialGradient(colors: [Color(red: 0.21, green: 0.18, blue: 0.20), .desk], center: .center, startRadius: 0, endRadius: 500))
@@ -178,13 +178,13 @@ struct Filmstrip: View {
                                     if slide.intro == nil {
                                         SwapSurface(editor: editor, item: .slide(slide.id), thumbnail: slide, name: "Slide \(index+1)")
                                     } else {
-                                        Color.clear.contentShape(Rectangle()).onTapGesture { editor.select(index); editor.tab = .slide }
+                                        Color.clear.contentShape(Rectangle()).onTapGesture { editor.select(index); editor.tab = .bookends }
                                     }
                                 }
                             HStack {
-                                Text(slide.intro == nil ? "\(index+1)" : "Titel").fontWeight(.semibold)
+                                Text(slide.intro == nil ? "\(index+1)" : L("Titel")).fontWeight(.semibold)
                                 Spacer()
-                                Text(String(format: "%.1f s", entries[index].duration))
+                                Text(String(format: "%.1f s", locale: Locale.current, entries[index].duration))
                             }.font(.caption.monospacedDigit()).foregroundStyle(highlight ? Color.honey : Color.secondary)
                         }.frame(width: 128).contentShape(Rectangle()).id(slide.id)
                         .onTapGesture { editor.select(index) }
@@ -226,7 +226,7 @@ struct CanvasView: View {
             if preview.preparing {
                 HStack {
                     ProgressView().controlSize(.small)
-                    Text("Ton wird vorbereitet …")
+                    Text(L("Ton wird vorbereitet …"))
                 }.padding(12).background(.black.opacity(0.75), in: Capsule())
             }
             if !editor.playing, let slide = editor.slide {
@@ -259,13 +259,13 @@ struct Transport: View {
     var body: some View {
         HStack(spacing: 14) {
             Button { editor.select(editor.selection - 1) } label: { Image(systemName: "backward.end.fill") }
-                .disabled(editor.selection == 0).help("Vorherige Slide (←)")
+                .disabled(editor.selection == 0).help(L("Vorherige Slide (←)"))
             Button { editor.play() } label: {
                 Image(systemName: editor.playing ? "pause.fill" : "play.fill")
                     .foregroundStyle(.black).frame(width: 34, height: 34).background(Color.honey, in: Circle())
-            }.keyboardShortcut(.space, modifiers: []).help("Wiedergabe / Pause")
+            }.keyboardShortcut(.space, modifiers: []).help(L("Wiedergabe / Pause"))
             Button { editor.select(editor.selection + 1) } label: { Image(systemName: "forward.end.fill") }
-                .disabled(editor.selection + 1 >= editor.project.slides.count).help("Nächste Slide (→)")
+                .disabled(editor.selection + 1 >= editor.project.slides.count).help(L("Nächste Slide (→)"))
             Text(timestamp(preview.position)).monospacedDigit()
             Slider(value: Binding(get: { min(preview.position, editor.timeline.duration) },
                                   set: { editor.seek($0) }), in: 0...max(0.01, editor.timeline.duration))
@@ -292,15 +292,15 @@ struct Workspace: View {
             if !editor.empty {
                 Divider()
                 HStack {
-                    Text("Slide \(editor.selection+1) von \(editor.project.slides.count)").fontWeight(.medium)
-                    Text("·  \(editor.project.media.count) Medien").foregroundStyle(.secondary)
+                    Text(L("Slide %ld von %ld", editor.selection + 1, editor.project.slides.count)).fontWeight(.medium)
+                    Text(editor.project.media.count == 1 ? L("·  1 Medium") : L("·  %ld Medien", editor.project.media.count)).foregroundStyle(.secondary)
                     Spacer()
                     Button { editor.tab = .music; if editor.project.music.isEmpty { editor.importFiles(music: true) } } label: {
-                        Label(editor.project.music.isEmpty ? "Musik hinzufügen" : "\(editor.project.music.count) Titel", systemImage: "music.note")
+                        Label(editor.project.music.isEmpty ? L("Musik hinzufügen") : (editor.project.music.count == 1 ? L("1 Titel") : L("%ld Titel", editor.project.music.count)), systemImage: "music.note")
                     }
                     Button { editor.edit { $0.slides.remove(at: editor.selection) } } label: {
                         Image(systemName: "trash")
-                    }.help("Slide aus dem Film entfernen")
+                    }.help(L("Slide aus dem Film entfernen"))
                 }.padding(.horizontal, 20).padding(.top, 12)
                 Filmstrip(editor: editor)
             }

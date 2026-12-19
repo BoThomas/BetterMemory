@@ -55,24 +55,24 @@ struct BetterMemory: App {
         .defaultSize(width: 1210, height: 810)
         .commands {
             CommandGroup(replacing: .newItem) {
-                Button("Neuer Film") { editor.open(new: true) }.keyboardShortcut("n")
-                Button("Projekt öffnen …") { editor.open() }.keyboardShortcut("o")
-                Button("Letzten Entwurf laden") { editor.open(draft: true) }.disabled(!editor.hasDraft)
+                Button(L("Neuer Film")) { editor.open(new: true) }.keyboardShortcut("n")
+                Button(L("Projekt öffnen …")) { editor.open() }.keyboardShortcut("o")
+                Button(L("Letzten Entwurf laden")) { editor.open(draft: true) }.disabled(!editor.hasDraft)
                 Divider()
-                Button("Ordner hinzufügen …") { editor.importFiles(folder: true) }.keyboardShortcut("i")
-                Button("Medien hinzufügen …") { editor.importFiles() }.keyboardShortcut("i", modifiers: [.command, .shift])
-                Button("Musik hinzufügen …") { editor.importFiles(music: true) }.keyboardShortcut("m", modifiers: [.command, .shift])
+                Button(L("Ordner hinzufügen …")) { editor.importFiles(folder: true) }.keyboardShortcut("i")
+                Button(L("Medien hinzufügen …")) { editor.importFiles() }.keyboardShortcut("i", modifiers: [.command, .shift])
+                Button(L("Musik hinzufügen …")) { editor.importFiles(music: true) }.keyboardShortcut("m", modifiers: [.command, .shift])
             }
             CommandGroup(replacing: .saveItem) {
-                Button("Projekt sichern") { editor.save() }.keyboardShortcut("s")
-                Button("Projekt sichern unter …") { editor.save(as: true) }.keyboardShortcut("s", modifiers: [.command, .shift])
+                Button(L("Projekt sichern")) { editor.save() }.keyboardShortcut("s")
+                Button(L("Projekt sichern unter …")) { editor.save(as: true) }.keyboardShortcut("s", modifiers: [.command, .shift])
                 Divider()
-                Button("Film exportieren …") { editor.pause(); editor.showingExport = true }
+                Button(L("Film exportieren …")) { editor.pause(); editor.showingExport = true }
                     .keyboardShortcut("e").disabled(editor.empty || editor.busy)
             }
             CommandGroup(replacing: .undoRedo) {
-                Button("Rückgängig") { editor.undo() }.keyboardShortcut("z").disabled(!editor.canUndo)
-                Button("Wiederholen") { editor.redo() }.keyboardShortcut("z", modifiers: [.command, .shift]).disabled(!editor.canRedo)
+                Button(L("Rückgängig")) { editor.undo() }.keyboardShortcut("z").disabled(!editor.canUndo)
+                Button(L("Wiederholen")) { editor.redo() }.keyboardShortcut("z", modifiers: [.command, .shift]).disabled(!editor.canRedo)
             }
         }
     }
@@ -100,30 +100,30 @@ struct Studio: View {
         .navigationTitle(editor.empty ? "BetterMemory" : editor.title)
         .toolbar {
             ToolbarItemGroup(placement: .navigation) {
-                Button { editor.open() } label: { Label("Projekt öffnen", systemImage: "folder") }.help("Projekt öffnen (⌘O)")
+                Button { editor.open() } label: { Label(L("Projekt öffnen"), systemImage: "folder") }.help(L("Projekt öffnen (⌘O)"))
                 Button { editor.save() } label: {
                     Label {
-                        Text("Projekt sichern")
+                        Text(L("Projekt sichern"))
                     } icon: {
                         SaveIcon().stroke(style: StrokeStyle(lineWidth: 1.5, lineJoin: .round)).frame(width: 17, height: 17)
                     }
-                }.help("Projekt sichern (⌘S)")
+                }.help(L("Projekt sichern (⌘S)"))
             }
             ToolbarItemGroup {
-                Button { editor.undo() } label: { Label("Rückgängig", systemImage: "arrow.uturn.backward") }.disabled(!editor.canUndo).help("Rückgängig (⌘Z)")
-                Button { editor.redo() } label: { Label("Wiederholen", systemImage: "arrow.uturn.forward") }.disabled(!editor.canRedo).help("Wiederholen (⇧⌘Z)")
+                Button { editor.undo() } label: { Label(L("Rückgängig"), systemImage: "arrow.uturn.backward") }.disabled(!editor.canUndo).help(L("Rückgängig (⌘Z)"))
+                Button { editor.redo() } label: { Label(L("Wiederholen"), systemImage: "arrow.uturn.forward") }.disabled(!editor.canRedo).help(L("Wiederholen (⇧⌘Z)"))
             }
             ToolbarItem {
                 Menu {
-                    Button("Ordner hinzufügen …") { editor.importFiles(folder: true) }
-                    Button("Fotos und Videos …") { editor.importFiles() }
-                    Button("Musik …") { editor.importFiles(music: true) }
-                } label: { Label("Hinzufügen", systemImage: "plus") }
-                .help("Medien hinzufügen")
+                    Button(L("Ordner hinzufügen …")) { editor.importFiles(folder: true) }
+                    Button(L("Fotos und Videos …")) { editor.importFiles() }
+                    Button(L("Musik …")) { editor.importFiles(music: true) }
+                } label: { Label(L("Hinzufügen"), systemImage: "plus") }
+                .help(L("Medien hinzufügen"))
             }
             ToolbarItem {
                 Button { editor.pause(); editor.showingExport = true } label: {
-                    Label("Film exportieren", systemImage: "square.and.arrow.up").labelStyle(.titleAndIcon)
+                    Label(L("Film exportieren"), systemImage: "square.and.arrow.up").labelStyle(.titleAndIcon)
                 }.disabled(editor.empty)
             }
         }
@@ -135,18 +135,18 @@ struct Studio: View {
                 HStack {
                     Text(editor.progress, format: .percent.precision(.fractionLength(0))).monospacedDigit()
                     Spacer()
-                    Button("Abbrechen") { editor.worker?.cancel() }.keyboardShortcut(.cancelAction)
+                    Button(L("Abbrechen")) { editor.worker?.cancel() }.keyboardShortcut(.cancelAction)
                 }
             }.padding(24).frame(width: 380).interactiveDismissDisabled()
         }
         .alert("BetterMemory", isPresented: Binding(get: { editor.message != nil }, set: { _ in editor.message = nil })) {
             Button("OK") { editor.message = nil }
         } message: { Text(editor.message ?? "") }
-        .alert("Film exportiert", isPresented: Binding(get: { editor.exported != nil }, set: { _ in editor.exported = nil })) {
-            Button("Im Finder zeigen") {
+        .alert(L("Film exportiert"), isPresented: Binding(get: { editor.exported != nil }, set: { _ in editor.exported = nil })) {
+            Button(L("Im Finder zeigen")) {
                 if let url = editor.exported { NSWorkspace.shared.activateFileViewerSelecting([url]) }
             }
-            Button("Fertig", role: .cancel) {}
+            Button(L("Fertig"), role: .cancel) {}
         } message: { Text(editor.exported?.lastPathComponent ?? "") }
     }
 }
@@ -155,19 +155,19 @@ struct ExportOptions: View {
     @ObservedObject var editor: Editor
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
-            Text("Film exportieren").font(.title2.bold())
-            Picker("Auflösung", selection: $editor.width) {
+            Text(L("Film exportieren")).font(.title2.bold())
+            Picker(L("Auflösung"), selection: $editor.width) {
                 Text("Full HD  ·  1920 × 1080").tag(1920)
                 Text("4K  ·  3840 × 2160").tag(3840)
             }.pickerStyle(.radioGroup)
             Text("MP4  ·  H.264  ·  30 fps  ·  \(timestamp(editor.timeline.duration))").foregroundStyle(.secondary)
             if !editor.project.hasSound {
-                Label("Dieser Film wird ohne Ton exportiert.", systemImage: "speaker.slash")
+                Label(L("Dieser Film wird ohne Ton exportiert."), systemImage: "speaker.slash")
             }
             HStack {
                 Spacer()
-                Button("Abbrechen") { editor.showingExport = false }.keyboardShortcut(.cancelAction)
-                Button("Speicherort wählen …") {
+                Button(L("Abbrechen")) { editor.showingExport = false }.keyboardShortcut(.cancelAction)
+                Button(L("Speicherort wählen …")) {
                     editor.showingExport = false
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { editor.export() }
                 }.keyboardShortcut(.defaultAction)

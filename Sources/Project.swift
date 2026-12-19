@@ -1,6 +1,14 @@
 import Foundation
 import CoreGraphics
 
+// Use the app language for text baked into movies as well as native controls.
+let appLocale = Locale(identifier: Bundle.main.preferredLocalizations.first ?? "de")
+
+func L(_ key: String, _ arguments: CVarArg...) -> String {
+    let text = Bundle.main.localizedString(forKey: key, value: nil, table: nil)
+    return arguments.isEmpty ? text : String(format: text, locale: appLocale, arguments: arguments)
+}
+
 struct Problem: LocalizedError {
     var errorDescription: String?
     init(_ text: String) { errorDescription = text }
@@ -30,6 +38,7 @@ struct Song: Codable, Identifiable, Equatable {
     var playable: Double { duration - (trimStart ?? 0) - (trimEnd ?? 0) }
 }
 
+// These raw values are also stored in existing projects. Localize only the labels.
 enum MediaOrder: String, Codable, CaseIterable {
     case oldest = "Älteste zuerst"
     case newest = "Neueste zuerst"
@@ -54,7 +63,7 @@ enum MediaOrder: String, Codable, CaseIterable {
 }
 
 struct Intro: Codable, Equatable {
-    var text = "Mein Film"
+    var text = L("Mein Film")
     var photo = true
     var duration = 3.0
 }
@@ -121,10 +130,10 @@ struct Project: Codable, Equatable {
 
     // A manually edited collage can contain more than one change of month.
     // Label each new month on that slide without regrouping the user's photos.
-    func monthLabels() -> [Int: [String]] {
+    func monthLabels(locale: Locale = appLocale) -> [Int: [String]] {
         guard showMonths == true else { return [:] }
         let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "de_DE")
+        formatter.locale = locale
         formatter.calendar = Calendar(identifier: .gregorian)
         formatter.dateFormat = "MMMM yyyy"
         var previous: String?
@@ -245,7 +254,7 @@ struct Project: Codable, Equatable {
                   (c.duration.map { $0 > c.start && $0 < 864000 } ?? true) && (c.length ?? 1) > 0
               }), p.music.allSatisfy({ $0.url.isFileURL && $0.duration >= 0.1 && $0.duration < 864000 &&
                   ($0.trimStart ?? 0) >= 0 && ($0.trimEnd ?? 0) >= 0 && $0.playable >= 0.09999 })
-        else { throw Problem("Das Projekt enthält ungültige Daten oder benötigt eine neuere Version.") }
+        else { throw Problem(L("Das Projekt enthält ungültige Daten oder benötigt eine neuere Version.")) }
         return p
     }
 }

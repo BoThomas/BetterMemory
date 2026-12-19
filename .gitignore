@@ -1,3 +1,11 @@
 .build/
 outputs/
 .DS_Store
+*.bettermemory
+*.mp4
+*.mov
+.env
+.env.*
+*.p12
+*.p8
+*.pem

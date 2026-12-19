@@ -98,7 +98,7 @@ enum Media {
         ]
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
               let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
-            throw Problem("Bild kann nicht gelesen werden – \(url.lastPathComponent)")
+            throw Problem(L("Bild kann nicht gelesen werden – %@", url.lastPathComponent))
         }
         return image
     }

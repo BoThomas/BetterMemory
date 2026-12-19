@@ -3,7 +3,7 @@ import AVFoundation
 import UniformTypeIdentifiers
 
 enum Panel: String, CaseIterable {
-    case film = "Film", slide = "Slide", music = "Musik", ending = "Ende"
+    case film = "Film", slide = "Slide", music = "Musik", bookends = "Anfang & Ende"
 }
 
 @MainActor
@@ -118,7 +118,7 @@ final class Editor: ObservableObject {
     var canRedo: Bool { !future.isEmpty && !busy }
     var slide: Slide? { project.slides.indices.contains(selection) ? project.slides[selection] : nil }
     var hasDraft: Bool { FileManager.default.fileExists(atPath: recovery.path) }
-    var title: String { (file?.deletingPathExtension().lastPathComponent ?? "Unbenannt") + (dirty ? " •" : "") }
+    var title: String { (file?.deletingPathExtension().lastPathComponent ?? L("Unbenannt")) + (dirty ? " •" : "") }
 
     func pause() {
         guard playing else { return }
@@ -275,7 +275,7 @@ final class Editor: ObservableObject {
         let projects = urls.filter { $0.isFileURL && !$0.hasDirectoryPath && $0.pathExtension.lowercased() == "bettermemory" }
         if let file = projects.first {
             guard urls.count == 1 else {
-                message = "Bitte ziehe zum Öffnen nur eine Projektdatei ins Fenster."
+                message = L("Bitte ziehe zum Öffnen nur eine Projektdatei ins Fenster.")
                 return false
             }
             open(url: file)
@@ -296,7 +296,7 @@ final class Editor: ObservableObject {
         let missing = project.media.filter { $0.captured == nil }
         guard !missing.isEmpty else { edit(focus: focus, change); return }
         pause()
-        operation = "Aufnahmedaten werden gelesen"
+        operation = L("Aufnahmedaten werden gelesen")
         progress = 0
         worker = Task {
             var dates: [UUID: Date] = [:]
@@ -342,7 +342,7 @@ final class Editor: ObservableObject {
         panel.canChooseFiles = !folder
         panel.allowsMultipleSelection = true
         if !folder { panel.allowedContentTypes = music ? [.audio] : [.image, .movie] }
-        panel.prompt = "Hinzufügen"
+        panel.prompt = L("Hinzufügen")
         guard panel.runModal() == .OK else { return }
         add(panel.urls, as: music ? .music : .visual)
     }
@@ -353,7 +353,7 @@ final class Editor: ObservableObject {
         guard !busy else { return }
         pause()
         progress = 0
-        operation = kind == .music ? "Musik wird geladen" : "Medien werden eingelesen"
+        operation = kind == .music ? L("Musik wird geladen") : L("Medien werden eingelesen")
         worker = Task {
             let files = kind == .music ? urls : await Task.detached { Media.files(urls) }.value
             var clips: [Clip] = [], tracks: [Song] = [], bad: [String] = []
@@ -370,8 +370,8 @@ final class Editor: ObservableObject {
             }
             operation = nil
             guard !Task.isCancelled else { return }
-            if files.isEmpty { message = "Keine unterstützten Medien gefunden." }
-            if !bad.isEmpty { message = "\(bad.count) Dateien übersprungen.\n" + bad.prefix(6).joined(separator: "\n") }
+            if files.isEmpty { message = L("Keine unterstützten Medien gefunden.") }
+            if !bad.isEmpty { message = (bad.count == 1 ? L("Eine Datei übersprungen.") : L("%ld Dateien übersprungen.", bad.count)) + "\n" + bad.prefix(6).joined(separator: "\n") }
             guard !tracks.isEmpty || !clips.isEmpty else { return }
             let order = project.order ?? .manual
             let focus = clips.isEmpty ? selection : (order == .manual ? project.slides.count : 0)
@@ -405,8 +405,8 @@ final class Editor: ObservableObject {
         var dest = file
         if new || dest == nil {
             let panel = NSSavePanel()
-            panel.nameFieldStringValue = file?.lastPathComponent ?? "Mein Film.bettermemory"
-            panel.allowedContentTypes = [UTType(exportedAs: "de.bothomas.bettermemory.project")]
+            panel.nameFieldStringValue = file?.lastPathComponent ?? L("Mein Film") + ".bettermemory"
+            panel.allowedContentTypes = [UTType(exportedAs: "app.bettermemory.mac.project")]
             guard panel.runModal() == .OK else { return false }
             dest = panel.url
         }
@@ -424,9 +424,9 @@ final class Editor: ObservableObject {
         guard dirty else { return true }
         pause()
         let alert = NSAlert()
-        alert.messageText = "Änderungen an diesem Film sichern?"
-        alert.informativeText = "Beim Verwerfen gehen die ungesicherten Änderungen verloren."
-        for text in ["Sichern", "Abbrechen", "Verwerfen"] { alert.addButton(withTitle: text) }
+        alert.messageText = L("Änderungen an diesem Film sichern?")
+        alert.informativeText = L("Beim Verwerfen gehen die ungesicherten Änderungen verloren.")
+        for text in [L("Sichern"), L("Abbrechen"), L("Verwerfen")] { alert.addButton(withTitle: text) }
         alert.buttons[1].keyEquivalent = "\u{1b}"
         switch alert.runModal() {
         case .alertFirstButtonReturn: return save()
@@ -445,7 +445,7 @@ final class Editor: ObservableObject {
         var dest = draft ? recovery : url
         if !new && dest == nil {
             let panel = NSOpenPanel()
-            panel.allowedContentTypes = [UTType(exportedAs: "de.bothomas.bettermemory.project"), .json]
+            panel.allowedContentTypes = [UTType(exportedAs: "app.bettermemory.mac.project"), .json]
             guard panel.runModal() == .OK else { return }
             dest = panel.url
         }
@@ -460,20 +460,20 @@ final class Editor: ObservableObject {
             tab = .film
             restore(loaded, at: 0)
             let missing = (loaded.media.map(\.url) + loaded.music.map(\.url)).filter { !FileManager.default.fileExists(atPath: $0.path) }
-            if !missing.isEmpty { message = "Bitte stelle \(missing.count) fehlende Dateien wieder her.\n" + missing.prefix(4).map(\.path).joined(separator: "\n") }
+            if !missing.isEmpty { message = (missing.count == 1 ? L("Bitte stelle die fehlende Datei wieder her.") : L("Bitte stelle %ld fehlende Dateien wieder her.", missing.count)) + "\n" + missing.prefix(4).map(\.path).joined(separator: "\n") }
         } catch { message = error.localizedDescription }
     }
 
     func export() {
         let panel = NSSavePanel()
-        panel.nameFieldStringValue = (file?.deletingPathExtension().lastPathComponent ?? "Mein Film") + ".mp4"
+        panel.nameFieldStringValue = (file?.deletingPathExtension().lastPathComponent ?? L("Mein Film")) + ".mp4"
         panel.allowedContentTypes = [.mpeg4Movie]
         guard panel.runModal() == .OK, let url = panel.url else { return }
         let originals = project.media.map(\.url) + project.music.map(\.url)
         guard !originals.contains(where: { $0.resolvingSymlinksInPath().path.lowercased() == url.resolvingSymlinksInPath().path.lowercased() })
-        else { message = "Bitte wähle einen anderen Namen. Diese Datei ist Teil des Films."; return }
+        else { message = L("Bitte wähle einen anderen Namen. Diese Datei ist Teil des Films."); return }
         progress = 0
-        operation = "Film wird exportiert"
+        operation = L("Film wird exportiert")
         let snapshot = project
         worker = Task {
             defer { operation = nil }

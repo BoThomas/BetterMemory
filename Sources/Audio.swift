@@ -30,7 +30,7 @@ private func readPCM(_ asset: AVAsset, _ track: AVAssetTrack, range: CMTimeRange
     let output = AVAssetReaderAudioMixOutput(audioTracks: [track], audioSettings: format.settings)
     reader.add(output)
     reader.timeRange = range
-    guard reader.startReading() else { throw reader.error ?? Problem("Videoton konnte nicht gelesen werden.") }
+    guard reader.startReading() else { throw reader.error ?? Problem(L("Videoton konnte nicht gelesen werden.")) }
     let file = try destination.map { try AVAudioFile(forWriting: $0, settings: format.settings,
                                                      commonFormat: .pcmFormatFloat32, interleaved: true) }
     var level = Level()
@@ -39,11 +39,11 @@ private func readPCM(_ asset: AVAsset, _ track: AVAssetTrack, range: CMTimeRange
         let frames = sample.numSamples
         guard frames > 0 else { continue }
         guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frames)),
-              let samples = buffer.floatChannelData?[0] else { throw Problem("Tonpuffer fehlt.") }
+              let samples = buffer.floatChannelData?[0] else { throw Problem(L("Tonpuffer fehlt.")) }
         buffer.frameLength = AVAudioFrameCount(frames)
         let status = CMSampleBufferCopyPCMDataIntoAudioBufferList(sample, at: 0, frameCount: Int32(frames),
                                                                   into: buffer.mutableAudioBufferList)
-        guard status == noErr else { throw Problem("Fehler beim Lesen der Audiodaten (\(status)).") }
+        guard status == noErr else { throw Problem(L("Fehler beim Lesen der Audiodaten (%d).", status)) }
         let count = vDSP_Length(frames * 2)
         if let file {
             var multiplier = gain
@@ -59,7 +59,7 @@ private func readPCM(_ asset: AVAsset, _ track: AVAssetTrack, range: CMTimeRange
             level.peak = max(peak, level.peak)
         }
     }
-    if reader.status == .failed { throw reader.error ?? Problem("Fehler beim Lesen des Videotons.") }
+    if reader.status == .failed { throw reader.error ?? Problem(L("Fehler beim Lesen des Videotons.")) }
     return level
 }
 
@@ -91,7 +91,7 @@ private func videoSegment(_ clip: Clip, project: Project, start: Double, sound: 
     let url = sound.temporaryFile()
     _ = try readPCM(asset, audio, range: range, gain: gain, destination: url)
     let louder = AVURLAsset(url: url)
-    guard let track = try await louder.loadTracks(withMediaType: .audio).first else { throw Problem("Tonspur fehlt.") }
+    guard let track = try await louder.loadTracks(withMediaType: .audio).first else { throw Problem(L("Tonspur fehlt.")) }
     let available = try await track.load(.timeRange)
     return Segment(asset: louder, track: track, range: CMTimeRange(start: available.start,
         duration: min(range.duration, available.duration)), at: at, gain: 1)
@@ -114,7 +114,7 @@ private func videoTracks(_ project: Project, sound: Soundtrack) async throws -> 
             let lane = lanes.firstIndex(where: { $0.2 <= segment.at }) ?? lanes.count
             if lane == lanes.count {
                 guard let track = sound.composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid)
-                else { throw Problem("Videoton kann nicht hinzugefügt werden.") }
+                else { throw Problem(L("Videoton kann nicht hinzugefügt werden.")) }
                 let params = AVMutableAudioMixInputParameters(track: track)
                 if segment.at > .zero { params.setVolume(0, at: .zero) }
                 lanes.append((track, params, .zero))
@@ -237,7 +237,7 @@ private struct MusicSource {
     init(_ song: Song) async throws {
         let asset = AVURLAsset(url: song.url)
         guard let track = try await asset.loadTracks(withMediaType: .audio).first else {
-            throw Problem("Musik fehlt – \(song.url.lastPathComponent)")
+            throw Problem(L("Musik fehlt – %@", song.url.lastPathComponent))
         }
         let full = try await track.load(.timeRange)
         range = CMTimeRange(start: full.start + secondsTime(song.trimStart ?? 0),
@@ -287,7 +287,7 @@ func soundtrack(_ project: Project, duration: Double) async throws -> Soundtrack
         let lane = transitions.crossfade > 0 ? i % 2 : 0
         if lane == lanes.count {
             guard let track = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid)
-            else { throw Problem("Tonspur konnte nicht angelegt werden.") }
+            else { throw Problem(L("Tonspur konnte nicht angelegt werden.")) }
             let parameters = AVMutableAudioMixInputParameters(track: track)
             // A decode buffer may straddle the start of the first fade-in.
             if start > .zero { parameters.setVolume(0, at: .zero) }
