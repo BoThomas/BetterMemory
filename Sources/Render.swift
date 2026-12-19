@@ -1,5 +1,6 @@
 import AVFoundation
 import CoreImage
+import CoreImage.CIFilterBuiltins
 import AppKit
 import CoreText
 
@@ -70,6 +71,7 @@ private final class VideoStream {
 final class Renderer {
     let project: Project
     let timeline: Timeline
+    let presentation: SlidePresentation
     let bounds: CGRect
     let context = CIContext(options: [.cacheIntermediates: false, .workingColorSpace: CGColorSpace(name: CGColorSpace.sRGB)!])
     let color = CGColorSpace(name: CGColorSpace.sRGB)!
@@ -78,11 +80,14 @@ final class Renderer {
     private var monthImages: [Int: CIImage] = [:]
     private var streams: [UUID: VideoStream] = [:]
     private var photos: [UUID: CIImage] = [:]
-    private var frames: [Int: [CGRect]] = [:]
+    private var frames: [Int: [Placement]] = [:]
+    private var backing: CIImage?
+    private var mounts: [UUID: CIImage] = [:]
 
     init(_ project: Project, width: Int) {
         self.project = project
         timeline = Timeline(project)
+        presentation = SlidePresentation(project)
         months = project.monthLabels()
         bounds = CGRect(x: 0, y: 0, width: width, height: width * 9 / 16)
     }
@@ -161,22 +166,76 @@ final class Renderer {
             y: (bounds.height - h - 48 * unit).rounded()))
     }
 
-    private func renderSlide(_ index: Int, elapsed: Double) async throws -> CIImage {
+    private func background() throws -> CIImage {
+        if let backing { return backing }
+        let settings = project.settings
+        var result = CIImage(color: CIColor(cgColor: settings.look.base)).cropped(to: bounds)
+        if settings.look == .stack {
+            let cg: CGImage?
+            switch settings.surface {
+            case .preset(let paper): cg = paper.texture()
+            case .image(let url): cg = try Media.photo(url, pixels: Int(bounds.width * 1.4))
+            }
+            if let cg {
+                let image = CIImage(cgImage: cg)
+                let scale = max(bounds.width/image.extent.width, bounds.height/image.extent.height)
+                let transform = CGAffineTransform(a: scale, b: 0, c: 0, d: scale,
+                    tx: bounds.midX - image.extent.midX * scale, ty: bounds.midY - image.extent.midY * scale)
+                result = image.clampedToExtent().transformed(by: transform).cropped(to: bounds).composited(over: result)
+            }
+        } else if settings.look == .slides {
+            result = result.applyingFilter("CIVignette", parameters: [kCIInputIntensityKey: 0.6, kCIInputRadiusKey: 1])
+        }
+        backing = result
+        return result
+    }
+
+    private func mount(_ id: UUID, card: CGRect, radius: Double) throws -> CIImage {
+        if let existing = mounts[id] { return existing }
+        let u = bounds.width / 1920
+        let box = card.insetBy(dx: -42*u, dy: -42*u).integral
+        guard let ctx = CGContext(data: nil, width: Int(box.width), height: Int(box.height),
+            bitsPerComponent: 8, bytesPerRow: 0, space: color, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { throw Problem(L("Vorschau konnte nicht berechnet werden.")) }
+        ctx.translateBy(x: -box.minX, y: -box.minY)
+        ctx.setShadow(offset: CGSize(width: 3*u, height: -10*u), blur: 20*u,
+                      color: CGColor(gray: 0, alpha: 0.48))
+        ctx.setFillColor(red: 1, green: 0.989, blue: 0.95, alpha: 1)
+        let path = CGPath(roundedRect: card, cornerWidth: radius, cornerHeight: radius, transform: nil)
+        ctx.addPath(path)
+        ctx.fillPath()
+        if radius > 0 {
+            ctx.setShadow(offset: .zero, blur: 0, color: nil)
+            ctx.addPath(path)
+            ctx.clip()
+            let colors = [CGColor(gray: 0, alpha: 0.24), CGColor(gray: 0, alpha: 0)] as CFArray
+            if let gradient = CGGradient(colorsSpace: nil, colors: colors, locations: nil) {
+                ctx.drawLinearGradient(gradient, start: CGPoint(x: card.maxX, y: card.minY),
+                                       end: CGPoint(x: card.minX, y: card.maxY), options: [])
+            }
+        }
+        guard let cg = ctx.makeImage() else { throw Problem(L("Vorschau konnte nicht berechnet werden.")) }
+        let result = CIImage(cgImage: cg).transformed(by: CGAffineTransform(translationX: box.minX, y: box.minY))
+        mounts[id] = result
+        return result
+    }
+
+    private func renderSlide(_ index: Int, elapsed: Double, entrance: Double = 1) async throws -> CIImage {
         let slide = project.slides[index], settings = project.settings
         if let intro = slide.intro { return try await title(intro) }
         let progress = min(1, max(0, elapsed / timeline.entries[index].duration))
         let scale = bounds.width / 16
-        if frames[index] == nil { frames[index] = slide.frames }
-        var image = CIImage(color: CIColor(red: 0.045, green: 0.048, blue: 0.057)).cropped(to: bounds)
+        if frames[index] == nil { frames[index] = presentation.placements(for: slide) }
+        var image = try background()
+        func pixels(_ r: CGRect) -> CGRect {
+            let x = (r.minX * scale).rounded(), y = (r.maxY * scale).rounded()
+            return CGRect(x: x, y: bounds.height - y,
+                          width: (r.maxX * scale).rounded() - x, height: y - (r.minY * scale).rounded())
+        }
         for (i, clip) in slide.clips.enumerated() {
             try Task.checkCancellation()
             let frame = frames[index]![i]
-            let gap = settings.gap * bounds.height * 0.5
-            let left = (frame.minX * scale + (frame.minX > 0.001 ? gap : 0)).rounded()
-            let right = (frame.maxX * scale - (frame.maxX < 15.999 ? gap : 0)).rounded()
-            let top = (frame.minY * scale + (frame.minY > 0.001 ? gap : 0)).rounded()
-            let bottom = (frame.maxY * scale - (frame.maxY < 8.999 ? gap : 0)).rounded()
-            let rect = CGRect(x: left, y: bounds.height - bottom, width: right - left, height: bottom - top)
+            let rect = pixels(frame.photo)
             let source: CIImage
             if clip.video {
                 let t = clip.start + min(max(0, elapsed), max(0, clip.seconds(settings) - 0.001))
@@ -190,20 +249,31 @@ final class Renderer {
             } else if let photo = photos[clip.id] {
                 source = photo
             } else {
-                let pixels = min(bounds.width * 1.8, max(rect.width, rect.height, rect.height * clip.aspect, rect.width / clip.aspect) * (1 + settings.zoom))
+                let pixels = min(bounds.width * 1.8, max(rect.width, rect.height, rect.height * clip.aspect, rect.width / clip.aspect) * (1 + settings.movement))
                 source = try autoreleasepool { CIImage(cgImage: try Media.photo(clip.url, pixels: Int(pixels.rounded(.up)))) }
                 photos[clip.id] = source
             }
             let extent = source.extent
             let forward = (index + i).isMultiple(of: 2)
-            let motion = clip.video ? 0 : settings.zoom * (forward ? progress : 1 - progress)
+            let motion: Double
+            var pan = 0.0
+            let zoom = clip.video ? 0 : settings.movement
+            switch settings.look {
+            case .classic: motion = zoom * (forward ? progress : 1 - progress)
+            case .gallery: motion = zoom * progress
+            case .slides, .stack: motion = 0
+            case .panorama:
+                motion = zoom
+                pan = rect.width * motion * 0.4 * cos(progress * .pi) * (index.isMultiple(of: 2) ? 1 : -1)
+            }
             let fill = max(rect.width / extent.width, rect.height / extent.height)
             let fit = min(rect.width / extent.width, rect.height / extent.height)
             func centered(_ factor: Double) -> CGAffineTransform {
                 CGAffineTransform(a: factor, b: 0, c: 0, d: factor,
-                                  tx: rect.midX - extent.midX * factor, ty: rect.midY - extent.midY * factor)
+                                  tx: rect.midX + pan - extent.midX * factor, ty: rect.midY - extent.midY * factor)
             }
             // Avoid cutting most of a portrait or panorama out of a wide or tall slot.
+            var layer: CIImage
             if fit / fill < 0.58 {
                 let shrink = 180 / bounds.height
                 let background = source.clampedToExtent().transformed(by: centered(fill))
@@ -213,11 +283,42 @@ final class Renderer {
                     .applyingFilter("CIColorControls", parameters: [kCIInputBrightnessKey: -0.22, kCIInputSaturationKey: 0.65])
                     .cropped(to: rect)
                 let tile = source.transformed(by: centered(fit * (1 + motion))).cropped(to: rect)
-                image = tile.composited(over: background).composited(over: image)
+                layer = tile.composited(over: background)
             } else {
                 let tile = source.clampedToExtent().transformed(by: centered(fill * (1 + motion))).cropped(to: rect)
-                image = tile.composited(over: image)
+                layer = tile
             }
+            if settings.look == .slides || settings.look == .stack {
+                let card = pixels(frame.card)
+                let mat = try mount(clip.id, card: card, radius: frame.radius * scale)
+                if settings.look == .slides {
+                    let generator = CIFilter.roundedRectangleGenerator()
+                    generator.extent = rect
+                    generator.radius = Float(frame.radius * scale)
+                    generator.color = .white
+                    guard let mask = generator.outputImage else { throw Problem(L("Vorschau konnte nicht berechnet werden.")) }
+                    layer = layer.applyingFilter("CIVignette", parameters: [kCIInputIntensityKey: 0.38, kCIInputRadiusKey: 1])
+                        .applyingFilter("CIBlendWithAlphaMask", parameters: [kCIInputMaskImageKey: mask,
+                            kCIInputBackgroundImageKey: CIImage.empty()]).cropped(to: rect)
+                }
+                layer = layer.composited(over: mat)
+                if settings.look == .stack {
+                    let delay = 0.10 * Double(i)
+                    let t = min(1, max(0, (entrance - delay) / 0.7))
+                    let drift = pow(1 - t, 3) - 0.06 * sin(.pi * t)
+                    let side = frame.degrees < 0 ? -1.0 : 1.0
+                    let angle = -(frame.degrees + side * 5 * drift) * .pi / 180
+                    let tr = CGAffineTransform(translationX: card.midX + side * drift * card.width * 0.09,
+                                               y: card.midY + drift * card.height * 0.20)
+                        .rotated(by: angle).translatedBy(x: -card.midX, y: -card.midY)
+                    layer = layer.transformed(by: tr)
+                    if t < 0.5 {
+                        layer = layer.applyingFilter("CIColorMatrix", parameters: [
+                            "inputAVector": CIVector(x: 0, y: 0, z: 0, w: 2 * t)])
+                    }
+                }
+            }
+            image = layer.composited(over: image).cropped(to: bounds)
         }
         if let labels = months[index] {
             let duration = min(3, timeline.entries[index].duration)
@@ -244,7 +345,10 @@ final class Renderer {
         monthImages = monthImages.filter { $0.key == i || (blend && $0.key == i-1) }
         photos = photos.filter { active.contains($0.key) }
         streams = streams.filter { active.contains($0.key) }
-        let current = try await renderSlide(i, elapsed: elapsed)
+        mounts = mounts.filter { active.contains($0.key) }
+        let styled = blend && project.slides[i-1].intro == nil
+        let t = blend ? max(0, elapsed / entry.overlap) : 1
+        let current = try await renderSlide(i, elapsed: elapsed, entrance: styled ? t : 1)
         if single == nil, i == timeline.entries.count - 1, timeline.ending.picture > 0 {
             // Include the complete composition (collage, title and month badge).
             let remaining = timeline.duration - time
@@ -260,7 +364,14 @@ final class Renderer {
         }
         guard blend else { return current }
         let previous = try await renderSlide(i-1, elapsed: time - timeline.entries[i-1].start)
-        let t = elapsed / entry.overlap
+        if styled && project.settings.look == .slides {
+            // The projector shutter closes between slides. Never flash white.
+            let level = min(1, abs(2*t - 1) * 1.55)
+            return try background().applyingFilter("CIDissolveTransition", parameters: [
+                kCIInputTargetImageKey: t < 0.5 ? previous : current,
+                kCIInputTimeKey: level * level * (3 - 2 * level)
+            ]).cropped(to: bounds)
+        }
         return previous.applyingFilter("CIDissolveTransition", parameters: [
             kCIInputTargetImageKey: current, kCIInputTimeKey: t * t * (3 - 2 * t)
         ]).cropped(to: bounds)

@@ -19,7 +19,7 @@ mkdir -p .build/fixtures
   fixture 'sine=frequency=440:duration=1.6' -af "volume=0:enable='lt(t,0.28)+gt(t,1.31)'" ../bed.wav
 )
 python3 Tests/ColorFixtures.py
-swiftc "${flags[@]}" Sources/{Project,Media,Audio,Render,Export}.swift Tests/{Check,ColorCheck}.swift -o .build/check
+swiftc "${flags[@]}" Sources/{Project,Media,Audio,Render,Export,Styles}.swift Tests/{Check,ColorCheck}.swift -o .build/check
 .build/check
 python3 Tests/AudioCheck.py
 ui=".build/StudioCheck.app/Contents"
@@ -27,8 +27,8 @@ mkdir -p "$ui/MacOS" "$ui/Resources"
 cp Info.plist "$ui/Info.plist"
 plutil -replace CFBundleIdentifier -string app.bettermemory.studiocheck "$ui/Info.plist"
 plutil -replace CFBundleExecutable -string StudioCheck "$ui/Info.plist"
-cp -R Resources/*.lproj "$ui/Resources/"
-swiftc "${flags[@]}" Sources/{Audio,Editor,Export,Inspector,Media,Project,Render,Studio,Swap}.swift Tests/StudioCheck.swift -o "$ui/MacOS/StudioCheck"
+cp -R Resources/*.lproj Resources/Music "$ui/Resources/"
+swiftc "${flags[@]}" Sources/{Audio,Editor,Export,Inspector,Media,Project,Render,Studio,Swap,Styles,StylePicker,MusicLibrary}.swift Tests/StudioCheck.swift -o "$ui/MacOS/StudioCheck"
 for lang in de en; do
   "$ui/MacOS/StudioCheck" -AppleLanguages "($lang)" -TestLanguage "$lang"
 done

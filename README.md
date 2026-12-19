@@ -2,45 +2,44 @@
 
 # BetterMemory
 
-Turn a folder of photos and videos into a Memory with your own music. BetterMemory arranges up to four shots per slide and adds gentle motion and dissolves. Everything runs locally on your Mac.
+Drop in a folder of photos and videos, choose a style and add music. BetterMemory groups up to four shots per slide and exports a Full HD or 4K MP4. Everything runs locally on your Mac.
 
-**[Download BetterMemory](https://github.com/BoThomas/BetterMemory/releases/latest)** · Apple silicon · macOS 14+ · English and German
+**[Download BetterMemory 1.6](https://github.com/BoThomas/BetterMemory/releases/download/v1.6/BetterMemory-1.6-macOS-arm64.zip)** · Apple silicon · macOS 14+ · English and German
 
-![Five layout previews for a slide with two waterfalls and a fjord](docs/editor.jpg)
+![Photo Stack with three prints on a midnight blue background and the timeline below](docs/editor.jpg)
 
 ## Install
 
-Unzip `BetterMemory-1.5-macOS-arm64.zip` and drag the app to Applications.
+Unzip `BetterMemory-1.6-macOS-arm64.zip` and drag BetterMemory to Applications.
 
 ### First launch
 
-BetterMemory is self-signed (`now Developer`) and has no Apple notarization. If macOS blocks it, compare the ZIP’s SHA-256 checksum with the release notes.
+BetterMemory is self-signed (`now Developer`) and has no Apple notarization. If macOS blocks it, compare the ZIP’s SHA-256 checksum with the [release notes](https://github.com/BoThomas/BetterMemory/releases/tag/v1.6).
 
 ```sh
-shasum -a 256 ~/Downloads/BetterMemory-1.5-macOS-arm64.zip
+shasum -a 256 ~/Downloads/BetterMemory-1.6-macOS-arm64.zip
 ```
 
 Only if the checksum matches and you trust the download, choose **System Settings → Privacy & Security → Open Anyway**. [Apple’s guide](https://support.apple.com/en-us/102445)
 
 ## Create a Memory
 
-1. Drop a folder into BetterMemory. Slides start with the oldest photos and videos.
-2. Drag in your music. Press Space to preview, or add a title and fade under **Start & End**.
-3. Choose **Export Memory** (⌘E) for a Full HD or 4K MP4.
+1. Drop files or a folder into the window. Slides start with the oldest photos and videos.
+2. In **Memory**, try Classic, Gallery, Slide Night, Photo Stack or Panorama. Switching styles keeps your edits and playlist. In Photo Stack, choose one of eight backgrounds or use your own image.
+3. In **Music**, open [**Explore Music**](docs/library.jpg) to preview ten built-in tracks. Click **+** to add a track, or drag in your own music. Trim tracks with the scissors and drag to reorder them.
+4. Add a title and fade under **Start & End**. Press Space to preview, then **⌘E** to export.
 
-## Fine-tune a slide
+<a href="docs/music.jpg"><img src="docs/music.jpg" width="49%" alt="Trimming music, setting crossfades and adjusting music during video audio"></a>
+<a href="docs/title.jpg"><img src="docs/title.jpg" width="49%" alt="Setting the title, fade to black and music tail for Coastal Light"></a>
 
-- **Layout** — In the **Slide** tab, open the arrow next to **Change Layout** to compare crops using your own photos and video frames. **Auto Layout** picks the option with the least cropping.
-- **Timeline** — Drop files on a slide to add them or in a gap to create a slide. Drag slides into gaps to move them or onto each other to swap. Hold ⌘ to move an item to a slide with room.
-- **Regroup Slides** — Rearrange everything, start with the current slide, or change only the slides that follow it.
+## Fine-tune the timeline
 
-Share the MP4. Project files contain local paths to your originals.
+- In **Slide**, open the arrow beside **Change Layout** to compare crops. **Auto Layout** chooses the least cropping.
+- Drop files onto slides or into gaps. Drag slides into gaps to move them or onto each other to swap. Hold **⌘** to move an item to a slide with room.
+- **Regroup Slides** can rearrange the whole Memory, start at the current slide or leave it untouched and start at the next one.
 
-<a href="docs/title.jpg"><img src="docs/title.jpg" width="49%" alt="Editing the Northern Trails title slide and fade to black"></a>
-<a href="docs/music.jpg"><img src="docs/music.jpg" width="49%" alt="Adjusting playlist crossfades and video audio with a preview of the coastline"></a>
+Share the MP4. Project files reference the original files on your Mac.
 
-Photos via [Lorem Picsum](https://picsum.photos/) under the [Unsplash License](https://unsplash.com/license).
+[MIT license](LICENSE) · [Build script](build-app.sh) · [Tests](test.sh) · [Music credits](Resources/Music/catalog.json) ([CC0](https://creativecommons.org/publicdomain/zero/1.0/)) · [Lorem Picsum](https://picsum.photos/) photos ([Unsplash License](https://unsplash.com/license))
 
 <!-- Picsum IDs in filmstrip order: 1018, 10, 11, 1044, 1035, 1015, 1039, 1050, 13, 16, 1043, 15, 1044, 1021, 29, 1036, 1045, 1022. -->
-
-[MIT license](LICENSE) · [Build script](build-app.sh) · [Tests](test.sh)

@@ -4,6 +4,46 @@ import ImageIO
 
 @main
 struct Check {
+    static func checkPhotoStack(_ clips: [Clip]) throws {
+        var p = Project()
+        p.settings.style = .stack
+        // Interleave all four sizes, using identical media for each group size.
+        for i in 0..<400 {
+            let count = i % 4 + 1
+            let id = UUID(uuidString: String(format: "00000000-0000-4000-8000-%012x", i))!
+            var slide = Slide(id: id, clips: Array(clips.prefix(count)))
+            slide.layout = (i / 4) % slide.options.count
+            p.slides.append(slide)
+        }
+        let plan = SlidePresentation(p)
+        let copy = try JSONDecoder().decode(Project.self, from: JSONEncoder().encode(p))
+        let restored = SlidePresentation(copy)
+        var runs = [Int: Int]()
+        var previous = [Int: Placement]()
+        for (i, slide) in p.slides.enumerated() {
+            let count = slide.clips.count
+            let tiles = plan.placements(for: slide)
+            precondition(tiles == restored.placements(for: copy.slides[i]))
+            let lead = tiles[0]
+            let sign = lead.degrees > 0 ? 1 : -1
+            let run = runs[count, default: 0]
+            runs[count] = run.signum() == sign ? run + sign : sign
+            precondition(abs(runs[count]!) <= 2)
+            if let last = previous[count] {
+                precondition(lead.degrees != last.degrees && lead.card.origin != last.card.origin)
+            }
+            previous[count] = lead
+            for tile in tiles {
+                let box = tile.card
+                let transform = CGAffineTransform(translationX: box.midX, y: box.midY)
+                    .rotated(by: tile.degrees * .pi / 180).translatedBy(x: -box.midX, y: -box.midY)
+                precondition(Layout.canvas.contains(box.applying(transform)))
+                precondition(box.contains(tile.photo) && !tile.photo.isEmpty)
+            }
+        }
+        print("Photo Stack variation, tilt runs, safe edges and reload OK")
+    }
+
     static func main() async throws {
         setbuf(stdout, nil)
         let folder = URL(fileURLWithPath: ".build/fixtures", isDirectory: true).absoluteURL
@@ -13,6 +53,7 @@ struct Check {
             clips.append(try await Media.clip(url))
         }
         precondition(clips.count == 1000, "Files \(files.count) \(files.suffix(4))")
+        try checkPhotoStack(clips)
         let exif: [CFString: Any] = [kCGImagePropertyExifDictionary: [
             kCGImagePropertyExifDateTimeOriginal: "2020:03:04 15:10:11",
             "OffsetTimeOriginal" as CFString: "+02:00"

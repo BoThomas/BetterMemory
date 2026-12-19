@@ -111,6 +111,66 @@ import SwiftUI
         print("All 2, 5 and 9 layout choices, auto layout and undo OK")
     }
 
+    @MainActor static func checkStylesAndMusic(_ sample: Project) async throws {
+        let dir = URL(fileURLWithPath: ".build", isDirectory: true).absoluteURL
+        let editor = Editor(recovery: dir.appending(path: "styles-draft.bettermemory"))
+        editor.edit { $0 = sample }
+        let tracks = LibraryTrack.all
+        precondition(Set(tracks.map(\.id)).count == 10 && tracks.count == 10)
+        for track in tracks {
+            let song = try await Media.song(track.url)
+            precondition(abs(song.duration - track.duration) < 0.1)
+            precondition(track.license.absoluteString == "https://creativecommons.org/publicdomain/zero/1.0/")
+        }
+        let audition = Audition()
+        audition.toggle(tracks[0])
+        precondition(audition.playing)
+        audition.seek(20)
+        audition.toggle(tracks[0])
+        precondition(!audition.playing && abs(audition.time - 20) < 1)
+        audition.toggle(tracks[1])
+        precondition(audition.playing && audition.track?.id == tracks[1].id && audition.time < 1)
+        audition.stop()
+        precondition(audition.track == nil && !audition.playing && editor.project == sample)
+        editor.addTrack(tracks[0])
+        editor.undo()
+        precondition(editor.project == sample)
+        editor.redo()
+        let song = editor.project.music.last!
+        editor.trimSong(song.id, \.trimStart, seconds: 12)
+        let before = editor.project
+        for style in MemoryStyle.allCases {
+            editor.edit { $0.settings.style = style }
+            let p = editor.project
+            precondition(p.slides == before.slides && p.music == before.music)
+            precondition(Timeline(p).duration == Timeline(before).duration)
+            let renderer = Renderer(p, width: 640)
+            _ = try await renderer.preview(0, single: 0)
+            let next = renderer.timeline.entries[1]
+            _ = try await renderer.preview(next.start + next.overlap * 0.45)
+            editor.undo()
+            precondition(editor.project == before)
+        }
+        var p = before
+        p.settings.style = .stack
+        p.music = [p.music.last!]
+        for paper in Paper.allCases {
+            p.settings.backdrop = .preset(paper)
+            _ = try await Renderer(p, width: 320).preview(0)
+        }
+        p.settings.backdrop = .image(p.media[0].url)
+        let data = try JSONEncoder().encode(p)
+        precondition(!String(decoding: data, as: UTF8.self).contains("calm.m4a"))
+        let url = dir.appending(path: "styles.bettermemory")
+        try data.write(to: url)
+        let read = try Project.read(url)
+        precondition(read == p && read.music[0].url == tracks[0].url)
+        if appLocale.identifier == "de" {
+            try await Movie.write(read, to: dir.appending(path: "styles.mp4"), width: 640) { _ in }
+        }
+        print("Five styles, eight backgrounds, custom photo, ten tracks, audition, undo & portable playlist OK")
+    }
+
     @MainActor static func main() async throws {
         let app = NSApplication.shared
         setbuf(stdout, nil)
@@ -128,6 +188,7 @@ import SwiftUI
         let p = try Project.read(URL(fileURLWithPath: ".build/film.bettermemory"))
         try await checkPlacement(p)
         checkLayouts(p)
+        try await checkStylesAndMusic(p)
         let win = NSWindow(contentRect: NSRect(x: 0,y: 0,width: 1150,height: 800),styleMask: [.titled,.resizable], backing: .buffered,defer: false)
         win.appearance = NSAppearance(named: .darkAqua)
         let view = NSHostingView(rootView: StudioContent(editor:editor).tint(.honey))

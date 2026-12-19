@@ -196,6 +196,8 @@ struct MemoryOptions: View {
     }
 
     var body: some View {
+        StylePicker(editor: editor)
+        Divider()
         HStack {
             SectionTitle(L("Reihenfolge"))
             Spacer()
@@ -233,20 +235,25 @@ struct MemoryOptions: View {
         Seconds(name: L("Foto-Slide"), value: setting(\.still, 0.5...120), range: 0.5...120, step: 0.5)
         Seconds(name: L("Video"), value: setting(\.video, 0.1...3600), range: 0.1...3600, step: 0.5)
         Seconds(name: L("Überblendung"), value: setting(\.dissolve, 0...3), range: 0...3)
-        Divider()
-        SectionTitle(L("Bildwirkung"))
-        HStack {
-            Text(L("Sanfter Zoom"))
-            Spacer()
-            Text(editor.project.settings.zoom, format: .percent.precision(.fractionLength(0))).foregroundStyle(.secondary)
+        let style = editor.project.settings.look
+        if style != .slides && style != .stack {
+            Divider()
+            SectionTitle(L("Bildwirkung"))
+            HStack {
+                Text(style == .panorama ? L("Schwenk") : L("Sanfter Zoom"))
+                Spacer()
+                Text(editor.project.settings.movement, format: .percent.precision(.fractionLength(0))).foregroundStyle(.secondary)
+            }
+            Slider(value: setting(\.movement, 0...0.2), in: 0...0.2, step: 0.01)
         }
-        Slider(value: setting(\.zoom, 0...0.2), in: 0...0.2, step: 0.01)
-        HStack {
-            Text(L("Bildabstand"))
-            Spacer()
-            Text(editor.project.settings.gap, format: .percent.precision(.fractionLength(1))).foregroundStyle(.secondary)
+        if style == .classic {
+            HStack {
+                Text(L("Bildabstand"))
+                Spacer()
+                Text(editor.project.settings.gap, format: .percent.precision(.fractionLength(1))).foregroundStyle(.secondary)
+            }
+            Slider(value: setting(\.gap, 0...0.02), in: 0...0.02, step: 0.001)
         }
-        Slider(value: setting(\.gap, 0...0.02), in: 0...0.02, step: 0.001)
     }
 }
 
@@ -316,7 +323,7 @@ private struct LayoutChooser: View {
             }.help(L("Layout mit dem geringsten Bildbeschnitt wählen"))
         }
         if dropdown.shown {
-            LayoutGrid(slide: slide, options: options, current: current) { index in
+            LayoutGrid(slide: slide, presentation: editor.presentation, options: options, current: current) { index in
                 dropdown.shown = false
                 editor.chooseLayout(index, for: slide.id)
             }
@@ -328,10 +335,12 @@ private struct LayoutGrid: View {
     // All choices share one thumbnail per clip, including video frames.
     private final class Previews: ObservableObject {
         @Published var images: [UUID: CGImage] = [:]
+        @Published var background: CGImage?
         @Published var hovered: Int?
     }
     @StateObject private var previews = Previews()
     let slide: Slide
+    let presentation: SlidePresentation
     let options: [Arrangement]
     let current: Int
     let choose: (Int) -> Void
@@ -368,6 +377,12 @@ private struct LayoutGrid: View {
             }
         }
         .padding(9).background(Color.desk, in: RoundedRectangle(cornerRadius: 9))
+        .task(id: presentation.settings.activeBackground) {
+            previews.background = nil
+            guard let url = presentation.settings.activeBackground else { return }
+            let image = try? await Media.thumbnail(Clip(url: url, aspect: 1), size: 280)
+            if !Task.isCancelled { previews.background = image }
+        }
         .task(id: slide.clips) {
             for clip in slide.clips {
                 let image = try? await Media.thumbnail(clip, size: 256)
@@ -378,23 +393,10 @@ private struct LayoutGrid: View {
     }
 
     private func miniature(_ option: Arrangement) -> some View {
-        Color.black.aspectRatio(16.0 / 9, contentMode: .fit).overlay {
-            GeometryReader { geo in
-                let scale = geo.size.width / Layout.canvas.width
-                ForEach(slide.clips.indices, id: \.self) { i in
-                    let rect = option.rects[i]
-                    Group {
-                        if let image = previews.images[slide.clips[i].id] {
-                            Image(decorative: image, scale: 1).resizable().scaledToFill()
-                        } else {
-                            Color.gray.opacity(0.7)
-                        }
-                    }
-                    .frame(width: max(0, rect.width * scale - 1.5), height: max(0, rect.height * scale - 1.5))
-                    .clipped()
-                    .position(x: rect.midX * scale, y: rect.midY * scale)
-                }
-            }
+        Miniature(presentation: presentation, slide: slide, frames: option.rects, custom: previews.background) { i in
+            if let image = previews.images[slide.clips[i].id] {
+                Image(decorative: image, scale: 1).resizable().scaledToFill()
+            } else { Color.gray.opacity(0.7) }
         }
     }
 }
@@ -443,7 +445,7 @@ struct SongRow: View {
                 set: { editor.trimSong(song.id, key, seconds: $0) })
     }
     var body: some View {
-        let name = song.url.deletingPathExtension().lastPathComponent
+        let name = song.name
         let trimmed = song.playable < song.duration
         HStack(spacing: 6) {
             HStack(spacing: 9) {
@@ -491,8 +493,13 @@ struct MusicOptions: View {
     var body: some View {
         SectionTitle(L("Wiedergabeliste"), info:
             L("Ziehe Musik aus dem Finder ins Fenster. Die Überblendung gilt auch für Wiederholungen und dauert höchstens die Hälfte des kürzeren Titels."))
+        Button { editor.browseMusic() } label: {
+            Label(L("Musik entdecken"), systemImage: "music.note.list")
+                .fontWeight(.medium).foregroundStyle(Color.desk).frame(maxWidth: .infinity, minHeight: 28)
+                .background(Color.honey, in: Capsule()).contentShape(Capsule())
+        }.buttonStyle(.plain)
         Button { editor.importFiles(music: true) } label: {
-            Label(L("Musik hinzufügen"), systemImage: "plus").frame(maxWidth: .infinity)
+            Label(L("Eigene Musik hinzufügen"), systemImage: "plus").frame(maxWidth: .infinity)
         }.controlSize(.regular)
         FadeSeconds(editor: editor, name: L("Titel überblenden"), key: \.crossfade, maximum: 60)
         VStack(spacing: 0) {

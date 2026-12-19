@@ -1,0 +1,112 @@
+[
+  {
+    "id": "calm",
+    "mood": "Ruhig",
+    "title": "Entering Autumn",
+    "artist": "Patrick Davies",
+    "duration": 171.215986,
+    "source": "https://freemusicarchive.org/music/patrick-davies/single/entering-autumn/",
+    "license": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "sourceSHA256": "a3ee8fc87ba633c71f05089c71ec1d0cc028760b9cf5a1546e8497d002a284a6",
+    "gainDB": -0.3
+  },
+  {
+    "id": "heartfelt",
+    "mood": "Gefühlvoll",
+    "title": "Auras 5",
+    "artist": "Pablo Perez",
+    "duration": 147.722449,
+    "source": "https://freemusicarchive.org/music/pablo-perez/single/auras-5/",
+    "license": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "sourceSHA256": "ea9feb377b96dbf460b47fc388e43539a272dcd607c9e77f3c210cdeb10f06c6",
+    "gainDB": -3.3
+  },
+  {
+    "id": "dreamy",
+    "mood": "Verträumt",
+    "title": "Pequeñas Guitarras",
+    "artist": "Mr Smith",
+    "duration": 142.779796,
+    "source": "https://freemusicarchive.org/music/mr-smith/hope-lights-the-horizon/pequenas-guitarras/",
+    "license": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "sourceSHA256": "0caeb3e056f7bfc376aeb9ca1d01378e5a2217ee13058fd1719b13b4e381e5f4",
+    "gainDB": -6.8
+  },
+  {
+    "id": "magical",
+    "mood": "Märchenhaft",
+    "title": "Enchanted Valley",
+    "artist": "Ondrosik",
+    "duration": 135.456485,
+    "source": "https://freemusicarchive.org/music/Ondrosik/enchanted-valley/enchanted-valley/",
+    "license": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "sourceSHA256": "4d10aa254f0f90ef144a8110c467114cba77d3ca90a90e9551f2c03628656ec2",
+    "gainDB": 0
+  },
+  {
+    "id": "nostalgic",
+    "mood": "Nostalgisch",
+    "title": "Summer Felt Longer Then",
+    "artist": "HoliznaCC0",
+    "duration": 227.952993,
+    "source": "https://freemusicarchive.org/index.php/music/holiznacc0/summer-air-lo-fi/summer-felt-longer-then/",
+    "license": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "sourceSHA256": "fa615bf095ca2cbfa171ad81a84019c74f9baad1b4553607e106fa0bee2480c4",
+    "gainDB": 2.2
+  },
+  {
+    "id": "elegant",
+    "mood": "Elegant",
+    "title": "Sax and Piano (free track)",
+    "artist": "Maarten Schellekens",
+    "duration": 94.197551,
+    "source": "https://freemusicarchive.org/music/maarten-schellekens/public-domain-1/sax-and-piano-free-track/",
+    "license": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "sourceSHA256": "83b8c88b10bbb21788636bccca8f0aa6817d195ef91557507d0981f323865ff1",
+    "gainDB": -2.8
+  },
+  {
+    "id": "laidback",
+    "mood": "Lässig",
+    "title": "Make Funk",
+    "artist": "HoliznaCC0",
+    "duration": 163.00898,
+    "source": "https://freemusicarchive.org/index.php/music/holiznacc0/bassic/make-funk/",
+    "license": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "sourceSHA256": "4631f55b7fc2a021f24b22f60ec87735cf9163638b3a79ac1719ea3515949f9c",
+    "gainDB": -9.2
+  },
+  {
+    "id": "cheerful",
+    "mood": "Fröhlich",
+    "title": "Happy Dance",
+    "artist": "HoliznaCC0",
+    "duration": 155.952993,
+    "source": "https://freemusicarchive.org/music/holiznacc0/power-pop/happy-dance-2/",
+    "license": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "sourceSHA256": "75d7247e6025a9a0372a2069a0634301d94e92793a03f90a2f082acffcf3851a",
+    "gainDB": -5
+  },
+  {
+    "id": "upbeat",
+    "mood": "Schwungvoll",
+    "title": "Shimmer",
+    "artist": "Mr Smith",
+    "duration": 194.819728,
+    "source": "https://freemusicarchive.org/music/mr-smith/hope-lights-the-horizon/shimmer/",
+    "license": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "sourceSHA256": "e83ca3ba88ff309331912daf4e7ece61d706610c41ab61988f8f6b75cdabe840",
+    "gainDB": -7.2
+  },
+  {
+    "id": "adventurous",
+    "mood": "Abenteuerlich",
+    "title": "Crooked Townie",
+    "artist": "HoliznaCC0",
+    "duration": 137.456327,
+    "source": "https://freemusicarchive.org/music/holiznacc0/townies/crooked-townie-1/",
+    "license": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "sourceSHA256": "b1b987c958d36ebc19552d3dcfb7147420a58f2af9e2e6487d5c18a925a87428",
+    "gainDB": -9.7
+  }
+]

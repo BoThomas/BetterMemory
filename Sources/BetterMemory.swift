@@ -54,6 +54,9 @@ struct BetterMemory: App {
         }
         .defaultSize(width: 1210, height: 810)
         .commands {
+            CommandGroup(after: .appInfo) {
+                Button(L("Musik & Lizenzen …")) { editor.browseMusic() }.disabled(editor.busy)
+            }
             CommandGroup(replacing: .newItem) {
                 Button(L("Neues Memory")) { editor.open(new: true) }.keyboardShortcut("n")
                 Button(L("Projekt öffnen …")) { editor.open() }.keyboardShortcut("o")
@@ -117,6 +120,7 @@ struct Studio: View {
                 Menu {
                     Button(L("Ordner hinzufügen …")) { editor.importFiles(folder: true) }
                     Button(L("Fotos und Videos …")) { editor.importFiles() }
+                    Button(L("Musik entdecken")) { editor.browseMusic() }
                     Button(L("Musik …")) { editor.importFiles(music: true) }
                 } label: { Label(L("Hinzufügen"), systemImage: "plus") }
                 .help(L("Medien hinzufügen"))
@@ -128,6 +132,7 @@ struct Studio: View {
                 }.disabled(editor.empty)
             }
         }
+        .sheet(isPresented: $editor.showingLibrary) { MusicLibrary(editor: editor) }
         .sheet(isPresented: $editor.showingExport) { ExportOptions(editor: editor) }
         .sheet(isPresented: Binding(get: { editor.busy }, set: { _ in })) {
             VStack(alignment: .leading, spacing: 16) {

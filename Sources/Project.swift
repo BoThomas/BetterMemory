@@ -29,9 +29,39 @@ struct Clip: Codable, Identifiable, Equatable {
     }
 }
 
+struct LibraryTrack: Decodable, Identifiable {
+    let id, mood, artist, title: String
+    let duration: Double
+    let source, license: URL
+    static let directory = (Bundle.main.resourceURL ?? Bundle.main.bundleURL).appending(path: "Music")
+    static let all: [LibraryTrack] = {
+        guard let data = try? Data(contentsOf: directory.appending(path: "catalog.json")) else { return [] }
+        return (try? JSONDecoder().decode([LibraryTrack].self, from: data)) ?? []
+    }()
+    var name: String { L(mood) }
+    var url: URL { Self.directory.appending(path: id + ".m4a") }
+}
+
 struct Song: Codable, Identifiable, Equatable {
     var id = UUID()
-    var url: URL
+    // Keep the 1.x URL field for imports. Bundled tracks have only a stable ID on disk.
+    private var file: URL?
+    private(set) var trackID: String?
+    enum CodingKeys: String, CodingKey { case id, file = "url", trackID, duration, trimStart, trimEnd }
+    init(url: URL, duration: Double, trimStart: Double? = nil, trimEnd: Double? = nil) {
+        file = url
+        self.duration = duration
+        self.trimStart = trimStart
+        self.trimEnd = trimEnd
+    }
+    init(_ track: LibraryTrack) {
+        trackID = track.id
+        duration = track.duration
+    }
+    var track: LibraryTrack? { trackID.flatMap { id in LibraryTrack.all.first { $0.id == id } } }
+    var validSource: Bool { trackID == nil ? file?.isFileURL == true : file == nil && track != nil }
+    var url: URL { track?.url ?? file ?? URL(fileURLWithPath: "/") }
+    var name: String { track?.name ?? url.deletingPathExtension().lastPathComponent }
     var duration: Double
     var trimStart: Double?
     var trimEnd: Double?
@@ -83,6 +113,31 @@ struct Settings: Codable, Equatable {
     var zoom = 0.07
     var gap = 0.004
     var seed = 0
+    var style: MemoryStyle?
+    var backdrop: Backdrop?
+    var pan: Double?
+    var galleryZoom: Double?
+    var movement: Double {
+        get {
+            switch look {
+            case .panorama: return pan ?? 0.03
+            case .gallery: return galleryZoom ?? 0.04
+            case .classic: return zoom
+            case .stack, .slides: return 0
+            }
+        }
+        set {
+            switch look {
+            case .panorama: pan = newValue
+            case .gallery: galleryZoom = newValue
+            case .classic: zoom = newValue
+            case .stack, .slides: break
+            }
+        }
+    }
+    var look: MemoryStyle { style ?? .classic }
+    var surface: Backdrop { backdrop ?? .preset(.linen) }
+    var activeBackground: URL? { look == .stack ? surface.url : nil }
     // Older projects have no fade settings.
     private(set) var fades: FadeSettings?
     var transitions: FadeSettings {
@@ -177,6 +232,9 @@ struct Project: Codable, Equatable {
         }
     }
     var media: [Clip] { slides.flatMap(\.clips) }
+    var sources: [URL] {
+        media.map(\.url) + music.map(\.url) + [settings.activeBackground].compactMap { $0 }
+    }
 
     mutating func arrange(_ clips: [Clip], from start: Int = 0) {
         let first = max(start, intro == nil ? 0 : 1)
@@ -266,8 +324,10 @@ struct Project: Codable, Equatable {
         let s = p.settings
         let ids = p.slides.map(\.id) + p.media.map(\.id) + p.music.map(\.id)
         guard p.version == 1, Set(ids).count == ids.count,
+              s.surface.url?.isFileURL != false,
               (1...4).contains(s.maximum), (1...s.maximum).contains(s.minimum),
               (0.5...120).contains(s.still), (0.1...3600).contains(s.video),
+              (0...0.2).contains(s.pan ?? 0), (0...0.2).contains(s.galleryZoom ?? 0),
               (0...3).contains(s.dissolve), (0...0.2).contains(s.zoom),
               (0...0.02).contains(s.gap), (0...10000).contains(s.seed),
               (0...1).contains(p.duck ?? 0.25),
@@ -282,7 +342,7 @@ struct Project: Codable, Equatable {
               p.media.allSatisfy({ c in
                   c.url.isFileURL && c.aspect > 0 && c.aspect < 10000 && c.start >= 0 &&
                   (c.duration.map { $0 > c.start && $0 < 864000 } ?? true) && (c.length ?? 1) > 0
-              }), p.music.allSatisfy({ $0.url.isFileURL && $0.duration >= 0.1 && $0.duration < 864000 &&
+              }), p.music.allSatisfy({ $0.validSource && $0.duration >= 0.1 && $0.duration < 864000 &&
                   ($0.trimStart ?? 0) >= 0 && ($0.trimEnd ?? 0) >= 0 && $0.playable >= 0.09999 })
         else { throw Problem(L("Das Projekt enthält ungültige Daten oder benötigt eine neuere Version.")) }
         return p

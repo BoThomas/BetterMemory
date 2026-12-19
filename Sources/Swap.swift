@@ -144,9 +144,12 @@ final class SwapView: NSView, NSDraggingSource {
         guard let item, !item.isSong, !source.isSong, bounds.contains(point), item != source else { return nil }
         if source.isSlide == item.isSlide { return (item, bounds) }
         guard !source.isSlide, let thumbnail else { return nil }
-        for (clip, rect) in zip(thumbnail.clips, thumbnail.frames) {
-            let frame = rect.applying(CGAffineTransform(scaleX: bounds.width / 16, y: bounds.height / 9))
-            if frame.contains(point), clip.id != source.id { return (.clip(clip.id), frame) }
+        let tiles = (editor?.presentation ?? SlidePresentation(Project())).placements(for: thumbnail)
+        for (clip, tile) in zip(thumbnail.clips, tiles).reversed() {
+            let frame = tile.card.applying(CGAffineTransform(scaleX: bounds.width / 16, y: bounds.height / 9))
+            let tr = CGAffineTransform(translationX: frame.midX, y: frame.midY)
+                .rotated(by: -tile.degrees * .pi / 180).translatedBy(x: -frame.midX, y: -frame.midY)
+            if frame.contains(point.applying(tr)), clip.id != source.id { return (.clip(clip.id), frame) }
         }
         return nil
     }

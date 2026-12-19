@@ -24,7 +24,7 @@ swiftc "${flags[@]}" -O -whole-module-optimization Sources/*.swift -o "$app/Cont
 swiftc Icon.swift -o .build/icon
 .build/icon
 iconutil -c icns .build/AppIcon.iconset -o "$app/Contents/Resources/AppIcon.icns"
-cp -R Resources/*.lproj "$app/Contents/Resources/"
+cp -R Resources/*.lproj Resources/Music "$app/Contents/Resources/"
 cp LICENSE "$app/Contents/Resources/"
 cp Info.plist "$app/Contents/Info.plist"
 codesign --force --sign "$identity" "$app"

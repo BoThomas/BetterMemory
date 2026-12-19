@@ -40,7 +40,7 @@ struct SlideKeys: NSViewRepresentable {
                   !(window.firstResponder is NSText), !(window.firstResponder is NSSlider),
                   event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty,
                   let editor, !editor.busy, !editor.empty, editor.dragSource == nil,
-                  editor.message == nil, !editor.showingExport else { return false }
+                  editor.message == nil, !editor.showingExport, !editor.showingLibrary else { return false }
             if event.keyCode == 51 || event.keyCode == 117 {
                 guard !editor.playing, let slide = editor.slide else { return false }
                 if !event.isARepeat {
@@ -141,7 +141,9 @@ struct Thumbnail: View {
 
 struct SlideThumb: View {
     let slide: Slide
+    var presentation: SlidePresentation
     var cover: Clip?
+    var custom: CGImage?
     var body: some View {
         GeometryReader { geo in
             if let intro = slide.intro {
@@ -151,19 +153,17 @@ struct SlideThumb: View {
                     Text(intro.text).font(.caption.bold()).lineLimit(3).multilineTextAlignment(.center).padding(5)
                 }
             }
-            let rects = slide.frames
-            let scale = geo.size.width / 16
-            ForEach(Array(slide.clips.enumerated()), id: \.element.id) { i, clip in
-                let rect = rects[i]
-                Thumbnail(clip: clip)
-                    .frame(width: rect.width * scale - 1, height: rect.height * scale - 1)
-                    .position(x: rect.midX * scale, y: rect.midY * scale)
+            if slide.intro == nil {
+                Miniature(presentation: presentation, slide: slide, custom: custom) { i in
+                    Thumbnail(clip: slide.clips[i])
+                }
             }
         }
     }
 }
 
 struct Filmstrip: View {
+    @StateObject private var backgroundImage = Thumbnail.Model()
     @ObservedObject var editor: Editor
     var body: some View {
         let cover = editor.project.intro?.photo == true ? editor.project.media.first(where: { !$0.video }) ?? editor.project.media.first : nil
@@ -175,7 +175,7 @@ struct Filmstrip: View {
                     ForEach(Array(slides.enumerated()), id: \.element.id) { index, slide in
                         let highlight = editor.selection == index
                         VStack(spacing: 7) {
-                            SlideThumb(slide: slide, cover: cover).frame(width: 128, height: 72)
+                            SlideThumb(slide: slide, presentation: editor.presentation, cover: cover, custom: backgroundImage.image).frame(width: 128, height: 72)
                                 .clipShape(RoundedRectangle(cornerRadius: 5))
                                 .overlay {
                                     RoundedRectangle(cornerRadius: 7)
@@ -217,6 +217,12 @@ struct Filmstrip: View {
                 }
             }
         }.frame(height: 126)
+        .task(id: editor.project.settings.activeBackground) {
+            backgroundImage.image = nil
+            guard let url = editor.project.settings.activeBackground else { return }
+            let image = try? await Media.thumbnail(Clip(url: url, aspect: 1), size: 300)
+            if !Task.isCancelled { backgroundImage.image = image }
+        }
     }
 }
 
@@ -239,15 +245,16 @@ struct CanvasView: View {
             }
             if !editor.playing, let slide = editor.slide {
                 GeometryReader { geo in
-                    let frames = slide.frames
+                    let frames = editor.presentation.placements(for: slide)
                     ForEach(Array(slide.clips.enumerated()), id: \.element.id) { i, clip in
-                        let rect = frames[i]
+                        let rect = frames[i].card
                         let selected = editor.selectedClip == clip.id
                         Rectangle().fill(Color.clear)
                             .overlay { Rectangle().strokeBorder(selected ? Color.honey : .clear, lineWidth: 3) }
                             .contentShape(Rectangle())
                             .frame(width: rect.width / 16 * geo.size.width, height: rect.height / 9 * geo.size.height)
                             .overlay { SwapSurface(editor: editor, item: .clip(clip.id), name: clip.url.lastPathComponent) }
+                            .rotationEffect(.degrees(frames[i].degrees))
                             .position(x: rect.midX / 16 * geo.size.width, y: rect.midY / 9 * geo.size.height)
                     }
                 }
@@ -317,7 +324,7 @@ struct Workspace: View {
                         InfoButton(title: L("Zeitleiste"), details: L("Zeitleiste erklären"))
                     }
                     Spacer()
-                    Button { editor.tab = .music; if editor.project.music.isEmpty { editor.importFiles(music: true) } } label: {
+                    Button { editor.tab = .music; if editor.project.music.isEmpty { editor.browseMusic() } } label: {
                         Label(editor.project.music.isEmpty ? L("Musik hinzufügen") : (editor.project.music.count == 1 ? L("1 Titel") : L("%ld Titel", editor.project.music.count)), systemImage: "music.note")
                     }
                     Button { if let slide = editor.slide { editor.remove(.slide(slide.id)) } } label: {

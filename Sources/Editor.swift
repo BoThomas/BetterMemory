@@ -96,9 +96,11 @@ final class Editor: ObservableObject {
     @Published var exported: URL?
     @Published var dirty = false
     @Published var showingExport = false
+    @Published var showingLibrary = false
     @Published var width = 1920
     let preview = Playback()
     var timeline = Timeline(Project())
+    private(set) var presentation = SlidePresentation(Project())
     var worker: Task<Void, Never>?
     private var autosave: Task<Void, Never>?
     private var history: [(Project, Int)] = []
@@ -125,8 +127,18 @@ final class Editor: ObservableObject {
         preview.stop()
         playing = false
     }
+    func browseMusic() {
+        guard !busy, !showingExport else { return }
+        pause()
+        showingLibrary = true
+    }
+
+    func addTrack(_ track: LibraryTrack) {
+        edit { $0.music.append(Song(track)) }
+        tab = .music
+    }
     func play() {
-        guard !empty, !busy else { return }
+        guard !empty, !busy, !showingLibrary else { return }
         if playing { pause(); return }
         selectedClip = nil
         playing = true
@@ -161,6 +173,7 @@ final class Editor: ObservableObject {
     private func restore(_ p: Project, at index: Int, fadeOnly: Bool = false) {
         project = p
         timeline = Timeline(p)
+        presentation = SlidePresentation(p)
         dirty = p != saved
         // The isolated slide preview never renders a fade. Keep it and its selection
         // stable while dragging, even if the total duration is changing.
@@ -554,7 +567,7 @@ final class Editor: ObservableObject {
             saved = draft ? Project() : loaded
             tab = .memory
             restore(loaded, at: 0)
-            let missing = (loaded.media.map(\.url) + loaded.music.map(\.url)).filter { !FileManager.default.fileExists(atPath: $0.path) }
+            let missing = loaded.sources.filter { !FileManager.default.fileExists(atPath: $0.path) }
             if !missing.isEmpty { message = (missing.count == 1 ? L("Bitte stelle die fehlende Datei wieder her.") : L("Bitte stelle %ld fehlende Dateien wieder her.", missing.count)) + "\n" + missing.prefix(4).map(\.path).joined(separator: "\n") }
         } catch { message = error.localizedDescription }
     }
@@ -564,7 +577,7 @@ final class Editor: ObservableObject {
         panel.nameFieldStringValue = (file?.deletingPathExtension().lastPathComponent ?? L("Mein Memory")) + ".mp4"
         panel.allowedContentTypes = [.mpeg4Movie]
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        let originals = project.media.map(\.url) + project.music.map(\.url)
+        let originals = project.sources
         guard !originals.contains(where: { $0.resolvingSymlinksInPath().path.lowercased() == url.resolvingSymlinksInPath().path.lowercased() })
         else { message = L("Bitte wähle einen anderen Namen. Diese Datei ist Teil dieses Memorys."); return }
         progress = 0
