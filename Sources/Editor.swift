@@ -3,7 +3,7 @@ import AVFoundation
 import UniformTypeIdentifiers
 
 enum Panel: String, CaseIterable {
-    case film = "Film", slide = "Slide", music = "Musik", bookends = "Anfang & Ende"
+    case memory = "Memory", slide = "Slide", music = "Musik", bookends = "Anfang & Ende"
 }
 
 @MainActor
@@ -87,7 +87,7 @@ final class Editor: ObservableObject {
     @Published var file: URL?
     @Published var selection = 0
     @Published var selectedClip: UUID?
-    @Published var tab: Panel = .film
+    @Published var tab: Panel = .memory
     @Published var playing = false
     @Published var dragSource: SwapItem?
     @Published var progress = 0.0
@@ -163,7 +163,7 @@ final class Editor: ObservableObject {
         timeline = Timeline(p)
         dirty = p != saved
         // The isolated slide preview never renders a fade. Keep it and its selection
-        // stable while dragging, even if the total movie duration is changing.
+        // stable while dragging, even if the total duration is changing.
         if !fadeOnly || preview.singleSlide != index { select(index) }
         autosave?.cancel()
         if dirty {
@@ -200,6 +200,7 @@ final class Editor: ObservableObject {
         history.append((project, selection))
         restore(next.0, at: next.1)
     }
+
     func setCount(_ value: Int, minimum: Bool) {
         edit(focus: 0) { project in
             if minimum {
@@ -213,12 +214,55 @@ final class Editor: ObservableObject {
         }
     }
 
-    func rearrange() {
-        edit(focus: 0) { $0.arrange($0.media, shuffleLayouts: true) }
+    enum Rearrangement { case all, fromCurrent, afterCurrent }
+
+    func rearrange(_ scope: Rearrangement) {
+        let start: Int
+        switch scope {
+        case .all: start = 0
+        case .fromCurrent: start = selection
+        case .afterCurrent: start = selection + 1
+        }
+        let clips = project.slides.dropFirst(start).flatMap(\.clips)
+        guard !clips.isEmpty else { return }
+        edit(focus: scope == .all ? 0 : selection) { project in
+            project.settings.seed = (project.settings.seed + 1) % 10000
+            project.arrange(clips, from: start)
+        }
+    }
+
+    func remove(_ item: SwapItem) {
+        edit { project in
+            switch item {
+            case .clip(let id): project.remove(id)
+            case .slide(let id): project.slides.removeAll { $0.id == id }
+            case .song(let id): project.music.removeAll { $0.id == id }
+            }
+        }
+    }
+
+    func trimSong(_ id: UUID, _ key: WritableKeyPath<Song, Double?>, seconds: Double) {
+        guard seconds.isFinite, let index = project.music.firstIndex(where: { $0.id == id }) else { return }
+        let song = project.music[index]
+        let previous = song[keyPath: key] ?? 0
+        let value = max(0, min(song.playable + previous - 0.1, seconds))
+        // Focusing a number field can send its initial zero back to the binding.
+        guard value != previous else { return }
+        edit("\(id)\(key)") { $0.music[index][keyPath: key] = value == 0 ? nil : value }
+    }
+
+    func moveSong(_ id: UUID, relativeTo target: UUID, after: Bool) -> Bool {
+        guard !busy, id != target, let from = project.music.firstIndex(where: { $0.id == id }),
+              let to = project.music.firstIndex(where: { $0.id == target }) else { return false }
+        let destination = to + (after ? 1 : 0)
+        guard destination != from && destination != from + 1 else { return false }
+        edit { $0.music.move(fromOffsets: [from], toOffset: destination) }
+        return true
     }
 
     func draggedClip(_ source: SwapItem) -> UUID? {
         switch source {
+        case .song: return nil
         case .clip(let id): return id
         case .slide(let id):
             guard let slide = project.slides.first(where: { $0.id == id }),
@@ -227,17 +271,12 @@ final class Editor: ObservableObject {
         }
     }
 
-    func insertionClip(_ source: SwapItem, at gap: Int) -> UUID? {
-        guard let clipID = draggedClip(source) else { return nil }
-        return project.insertionSource(clipID, at: gap) == nil ? nil : clipID
-    }
-
-    func insertSlide(for clipID: UUID, at gap: Int) -> Bool {
+    func insertSlide(for item: SwapItem, at gap: Int) -> Bool {
         guard !busy else { return false }
         var copy = project
-        guard let index = copy.insertSlide(for: clipID, at: gap) else { return false }
+        guard let index = copy.insertSlide(for: item, at: gap) else { return false }
         edit(focus: index) { $0 = copy }
-        selectedClip = clipID
+        selectedClip = item.isSlide ? nil : item.id
         return true
     }
 
@@ -264,13 +303,28 @@ final class Editor: ObservableObject {
         return true
     }
 
+    func chooseLayout(_ index: Int?, for slideID: UUID) {
+        guard let slide, slide.id == slideID, slide.clips.count > 1 else { return }
+        let position = selection
+        edit { project in
+            if let index {
+                guard slide.options.indices.contains(index) else { return }
+                project.slides[position].layout = index
+            } else {
+                project.slides[position].autoLayout()
+            }
+        }
+    }
+
     func chooseClip(_ id: UUID) {
         pause()
         selectedClip = id
         tab = .slide
     }
 
-    func dropFiles(_ urls: [URL]) -> Bool {
+    enum ImportTarget: Equatable { case slide(UUID), gap(Int) }
+
+    func dropFiles(_ urls: [URL], at target: ImportTarget? = nil) -> Bool {
         guard !busy else { return false }
         let projects = urls.filter { $0.isFileURL && !$0.hasDirectoryPath && $0.pathExtension.lowercased() == "bettermemory" }
         if let file = projects.first {
@@ -286,7 +340,15 @@ final class Editor: ObservableObject {
                 (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true)
         }
         guard !local.isEmpty else { return false }
-        add(local, as: .automatic)
+        if let target, local.contains(where: { Media.isVisual($0) || $0.hasDirectoryPath }) {
+            switch target {
+            case .slide(let id):
+                guard project.slides.contains(where: { $0.id == id && $0.hasRoom }) else { return false }
+            case .gap(let index):
+                guard (0...project.slides.count).contains(index), index > 0 || project.intro == nil else { return false }
+            }
+        }
+        add(local, as: .automatic, at: target)
         return true
     }
 
@@ -349,7 +411,36 @@ final class Editor: ObservableObject {
 
     enum ImportKind { case visual, music, automatic }
 
-    func add(_ urls: [URL], as kind: ImportKind) {
+    private func place(_ clips: [Clip], tracks: [Song], at target: ImportTarget) {
+        var copy = project
+        var remaining = clips[...]
+        let destination: Int
+        let gap: Int
+        switch target {
+        case .slide(let id):
+            guard let i = copy.slides.firstIndex(where: { $0.id == id }), copy.slides[i].hasRoom else { return }
+            let count = min(remaining.count, 4 - copy.slides[i].clips.count)
+            copy.slides[i].clips += remaining.prefix(count)
+            copy.slides[i].autoLayout()
+            remaining = remaining.dropFirst(count)
+            destination = i
+            gap = i + 1
+        case .gap(let index):
+            guard (0...copy.slides.count).contains(index), index > 0 || copy.intro == nil else { return }
+            destination = index
+            gap = index
+        }
+        if !remaining.isEmpty {
+            let inserted = Layout.plan(Array(remaining), copy.settings)
+            copy.slides.insert(contentsOf: inserted, at: gap)
+        }
+        copy.order = .manual
+        copy.music += tracks
+        edit(focus: destination) { $0 = copy }
+        selectedClip = clips.first?.id
+    }
+
+    func add(_ urls: [URL], as kind: ImportKind, at target: ImportTarget? = nil) {
         guard !busy else { return }
         pause()
         progress = 0
@@ -373,6 +464,10 @@ final class Editor: ObservableObject {
             if files.isEmpty { message = L("Keine unterstützten Medien gefunden.") }
             if !bad.isEmpty { message = (bad.count == 1 ? L("Eine Datei übersprungen.") : L("%ld Dateien übersprungen.", bad.count)) + "\n" + bad.prefix(6).joined(separator: "\n") }
             guard !tracks.isEmpty || !clips.isEmpty else { return }
+            if let target, !clips.isEmpty {
+                place(clips, tracks: tracks, at: target)
+                return
+            }
             let order = project.order ?? .manual
             let focus = clips.isEmpty ? selection : (order == .manual ? project.slides.count : 0)
             edit(focus: focus) { project in
@@ -384,7 +479,7 @@ final class Editor: ObservableObject {
                     project.arrange(order.sorted(project.media + clips))
                 }
             }
-            tab = clips.isEmpty ? .music : .film
+            tab = clips.isEmpty ? .music : .memory
         }
     }
 
@@ -405,7 +500,7 @@ final class Editor: ObservableObject {
         var dest = file
         if new || dest == nil {
             let panel = NSSavePanel()
-            panel.nameFieldStringValue = file?.lastPathComponent ?? L("Mein Film") + ".bettermemory"
+            panel.nameFieldStringValue = file?.lastPathComponent ?? L("Mein Memory") + ".bettermemory"
             panel.allowedContentTypes = [UTType(exportedAs: "app.bettermemory.mac.project")]
             guard panel.runModal() == .OK else { return false }
             dest = panel.url
@@ -424,7 +519,7 @@ final class Editor: ObservableObject {
         guard dirty else { return true }
         pause()
         let alert = NSAlert()
-        alert.messageText = L("Änderungen an diesem Film sichern?")
+        alert.messageText = L("Änderungen an diesem Memory sichern?")
         alert.informativeText = L("Beim Verwerfen gehen die ungesicherten Änderungen verloren.")
         for text in [L("Sichern"), L("Abbrechen"), L("Verwerfen")] { alert.addButton(withTitle: text) }
         alert.buttons[1].keyEquivalent = "\u{1b}"
@@ -457,7 +552,7 @@ final class Editor: ObservableObject {
             group = nil
             file = draft ? nil : dest
             saved = draft ? Project() : loaded
-            tab = .film
+            tab = .memory
             restore(loaded, at: 0)
             let missing = (loaded.media.map(\.url) + loaded.music.map(\.url)).filter { !FileManager.default.fileExists(atPath: $0.path) }
             if !missing.isEmpty { message = (missing.count == 1 ? L("Bitte stelle die fehlende Datei wieder her.") : L("Bitte stelle %ld fehlende Dateien wieder her.", missing.count)) + "\n" + missing.prefix(4).map(\.path).joined(separator: "\n") }
@@ -466,14 +561,14 @@ final class Editor: ObservableObject {
 
     func export() {
         let panel = NSSavePanel()
-        panel.nameFieldStringValue = (file?.deletingPathExtension().lastPathComponent ?? L("Mein Film")) + ".mp4"
+        panel.nameFieldStringValue = (file?.deletingPathExtension().lastPathComponent ?? L("Mein Memory")) + ".mp4"
         panel.allowedContentTypes = [.mpeg4Movie]
         guard panel.runModal() == .OK, let url = panel.url else { return }
         let originals = project.media.map(\.url) + project.music.map(\.url)
         guard !originals.contains(where: { $0.resolvingSymlinksInPath().path.lowercased() == url.resolvingSymlinksInPath().path.lowercased() })
-        else { message = L("Bitte wähle einen anderen Namen. Diese Datei ist Teil des Films."); return }
+        else { message = L("Bitte wähle einen anderen Namen. Diese Datei ist Teil dieses Memorys."); return }
         progress = 0
-        operation = L("Film wird exportiert")
+        operation = L("Memory wird exportiert")
         let snapshot = project
         worker = Task {
             defer { operation = nil }

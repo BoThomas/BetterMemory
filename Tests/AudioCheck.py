@@ -31,7 +31,7 @@ assert amplitude(mixed, 440, 2.8) > 0.9 * music
 assert amplitude(mixed, 880, 0.8) < 0.01
 assert 0 < amplitude(mixed, 880, 1.1) < video * 0.5
 assert 0 < amplitude(mixed, 880, 2.6) < video * 0.5
-assert amplitude(audio('solo'), 880, 1.8) > amplitude(audio('raw'), 880, 1.8) * 3
+assert amplitude(audio('solo'), 880, 1.8) > amplitude(audio('tone'), 880, 1.2) * 3
 # The trimmed song loops at one second without the silent head or tail.
 for i in range(36):
     assert amplitude(mixed, 440, i / 10) > music * 0.15

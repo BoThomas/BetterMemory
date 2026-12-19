@@ -55,7 +55,7 @@ struct BetterMemory: App {
         .defaultSize(width: 1210, height: 810)
         .commands {
             CommandGroup(replacing: .newItem) {
-                Button(L("Neuer Film")) { editor.open(new: true) }.keyboardShortcut("n")
+                Button(L("Neues Memory")) { editor.open(new: true) }.keyboardShortcut("n")
                 Button(L("Projekt öffnen …")) { editor.open() }.keyboardShortcut("o")
                 Button(L("Letzten Entwurf laden")) { editor.open(draft: true) }.disabled(!editor.hasDraft)
                 Divider()
@@ -67,7 +67,7 @@ struct BetterMemory: App {
                 Button(L("Projekt sichern")) { editor.save() }.keyboardShortcut("s")
                 Button(L("Projekt sichern unter …")) { editor.save(as: true) }.keyboardShortcut("s", modifiers: [.command, .shift])
                 Divider()
-                Button(L("Film exportieren …")) { editor.pause(); editor.showingExport = true }
+                Button(L("Memory exportieren …")) { editor.pause(); editor.showingExport = true }
                     .keyboardShortcut("e").disabled(editor.empty || editor.busy)
             }
             CommandGroup(replacing: .undoRedo) {
@@ -123,7 +123,8 @@ struct Studio: View {
             }
             ToolbarItem {
                 Button { editor.pause(); editor.showingExport = true } label: {
-                    Label(L("Film exportieren"), systemImage: "square.and.arrow.up").labelStyle(.titleAndIcon)
+                    Label(L("Memory exportieren"), systemImage: "square.and.arrow.up")
+                        .labelStyle(.titleAndIcon).padding(.horizontal, 10)
                 }.disabled(editor.empty)
             }
         }
@@ -142,7 +143,7 @@ struct Studio: View {
         .alert("BetterMemory", isPresented: Binding(get: { editor.message != nil }, set: { _ in editor.message = nil })) {
             Button("OK") { editor.message = nil }
         } message: { Text(editor.message ?? "") }
-        .alert(L("Film exportiert"), isPresented: Binding(get: { editor.exported != nil }, set: { _ in editor.exported = nil })) {
+        .alert(L("Memory exportiert"), isPresented: Binding(get: { editor.exported != nil }, set: { _ in editor.exported = nil })) {
             Button(L("Im Finder zeigen")) {
                 if let url = editor.exported { NSWorkspace.shared.activateFileViewerSelecting([url]) }
             }
@@ -155,14 +156,14 @@ struct ExportOptions: View {
     @ObservedObject var editor: Editor
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
-            Text(L("Film exportieren")).font(.title2.bold())
+            Text(L("Memory exportieren")).font(.title2.bold())
             Picker(L("Auflösung"), selection: $editor.width) {
                 Text("Full HD  ·  1920 × 1080").tag(1920)
                 Text("4K  ·  3840 × 2160").tag(3840)
             }.pickerStyle(.radioGroup)
             Text("MP4  ·  H.264  ·  30 fps  ·  \(timestamp(editor.timeline.duration))").foregroundStyle(.secondary)
             if !editor.project.hasSound {
-                Label(L("Dieser Film wird ohne Ton exportiert."), systemImage: "speaker.slash")
+                Label(L("Dieses Memory wird ohne Ton exportiert."), systemImage: "speaker.slash")
             }
             HStack {
                 Spacer()

@@ -1,10 +1,57 @@
 import SwiftUI
 
-struct SectionTitle: View {
-    var text: String
-    init(_ text: String) { self.text = text }
+private final class PopoverState: ObservableObject {
+    @Published var shown = false
+}
+
+struct InfoButton: View {
+    @StateObject private var presentation = PopoverState()
+    let title: String
+    let details: String
+
     var body: some View {
-        Text(text).font(.system(size: 11, weight: .semibold)).tracking(0.9).textCase(.uppercase).foregroundStyle(.secondary)
+        Button { presentation.shown.toggle() } label: {
+            Image(systemName: "info.circle").foregroundStyle(.secondary)
+                .frame(width: 20, height: 20).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+        .help(title)
+        .popover(isPresented: $presentation.shown) {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(title).font(.headline)
+                Text(details).lineSpacing(3).fixedSize(horizontal: false, vertical: true)
+            }.padding(16).frame(width: 300, alignment: .leading)
+        }
+    }
+}
+
+private struct ExplainedCheckbox: View {
+    let title: String
+    let details: String
+    @Binding var isOn: Bool
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Toggle(title, isOn: $isOn).toggleStyle(.checkbox)
+            Spacer(minLength: 0)
+            InfoButton(title: title, details: details)
+        }
+    }
+}
+
+struct SectionTitle: View {
+    let text: String
+    let info: String?
+    init(_ text: String, info: String? = nil) {
+        self.text = text
+        self.info = info
+    }
+    var body: some View {
+        HStack(spacing: 4) {
+            Text(text).font(.system(size: 11, weight: .semibold)).tracking(0.9).textCase(.uppercase).foregroundStyle(.secondary)
+            if let info { InfoButton(title: text, details: info) }
+        }
     }
 }
 
@@ -72,7 +119,7 @@ struct IntroOptions: View {
                 .frame(height: 62)
                 .background(Color.desk, in: RoundedRectangle(cornerRadius: 7))
                 .overlay { RoundedRectangle(cornerRadius: 7).strokeBorder(.white.opacity(0.16)) }
-                .accessibilityLabel(L("Filmtitel"))
+                .accessibilityLabel(L("Titel des Memorys"))
             Toggle(L("Erstes Bild als Hintergrund"), isOn: field(\.photo))
             Seconds(name: L("Titeldauer"), value: field(\.duration), range: 0.5...120, step: 0.5)
         }
@@ -86,7 +133,7 @@ struct BookendsButton: View {
         Button { editor.tab = .bookends } label: {
             Label(L("Anfang & Ende"), systemImage: "slider.horizontal.3")
                 .frame(maxWidth: .infinity)
-        }.controlSize(.large)
+        }.controlSize(.regular)
     }
 }
 
@@ -103,9 +150,10 @@ struct BookendsOptions: View {
         let ending = editor.timeline.ending
         let music = !editor.project.music.isEmpty
         VStack(alignment: .leading, spacing: 10) {
+            SectionTitle(L("Anfang"))
             IntroOptions(editor: editor)
             Divider()
-            SectionTitle(L("Filmende"))
+            SectionTitle(L("Ende"))
             FadeSeconds(editor: editor, name: L("Bild ausblenden"), key: \.picture, maximum: 120, slider: true)
             FadeSeconds(editor: editor, name: L("Musiknachlauf"), key: \.tail, maximum: 10, slider: true)
                 .disabled(!music || editor.project.settings.transitions.picture == 0)
@@ -124,15 +172,15 @@ struct BookendsOptions: View {
                     editor.seek(max(0, editor.timeline.duration - ending.total - 1.5))
                     editor.play()
                 } label: {
-                    Label(L("Filmende ansehen"), systemImage: "play.fill").frame(maxWidth: .infinity)
-                }.controlSize(.large)
+                    Label(L("Ende ansehen"), systemImage: "play.fill").frame(maxWidth: .infinity)
+                }.controlSize(.regular)
             }
             Spacer(minLength: 0)
         }.padding(.horizontal, 18)
     }
 }
 
-struct FilmOptions: View {
+struct MemoryOptions: View {
     @ObservedObject var editor: Editor
 
     func setting(_ path: WritableKeyPath<Settings, Double>, _ range: ClosedRange<Double>) -> Binding<Double> {
@@ -148,41 +196,44 @@ struct FilmOptions: View {
     }
 
     var body: some View {
-        SectionTitle(L("Reihenfolge"))
-        Picker(L("Sortieren"), selection: Binding(get: { editor.project.order ?? .manual }, set: editor.sort)) {
-            ForEach(MediaOrder.allCases, id: \.self) { Text(L($0.rawValue)).tag($0) }
-        }.labelsHidden().frame(maxWidth: .infinity)
+        HStack {
+            SectionTitle(L("Reihenfolge"))
+            Spacer()
+            Picker(L("Sortieren"), selection: Binding(get: { editor.project.order ?? .manual }, set: editor.sort)) {
+                ForEach(MediaOrder.allCases, id: \.self) { Text(L($0.rawValue)).tag($0) }
+            }.labelsHidden()
+        }
         if editor.project.order == .random {
             Button(L("Noch einmal mischen")) { editor.sort(.random) }
         }
-        Toggle(L("Monatswechsel einblenden"), isOn: Binding(
-            get: { editor.project.showMonths == true }, set: editor.displayMonths
-        )).toggleStyle(.switch).controlSize(.small)
-            .help(L("Monat und Jahr zu Beginn und bei jedem Monatswechsel oben rechts zeigen"))
+        ExplainedCheckbox(title: L("Monatswechsel einblenden"), details: L("Monatswechsel erklären"),
+                          isOn: Binding(get: { editor.project.showMonths == true }, set: editor.displayMonths))
         Divider()
-        SectionTitle(L("Medien pro Slide"))
+        SectionTitle(L("Medien pro Slide"), info: L("Gruppierung erklären"))
         ForEach([true, false], id: \.self) { lower in
             HStack {
                 Text(lower ? L("Mindestens") : L("Höchstens")).frame(width: 84, alignment: .leading)
+                Spacer(minLength: 0)
                 Picker("", selection: count(lower)) {
                     ForEach(1...4, id: \.self) { Text("\($0)").tag($0) }
                 }.pickerStyle(.segmented).labelsHidden()
             }
         }
-        Text(L("Die Werte gelten für die automatische Gruppierung. Manuell kannst du bis zu vier Medien platzieren."))
-            .font(.callout).foregroundStyle(.secondary)
-        Button { editor.rearrange() } label: {
+        Menu {
+            Button(L("Alle Slides")) { editor.rearrange(.all) }
+            Button(L("Ab aktueller Slide")) { editor.rearrange(.fromCurrent) }
+            Button(L("Nach aktueller Slide")) { editor.rearrange(.afterCurrent) }
+                .disabled(editor.selection + 1 >= editor.project.slides.count)
+        } label: {
             Label(L("Neu anordnen"), systemImage: "rectangle.3.group")
                 .frame(maxWidth: .infinity)
-        }.controlSize(.large)
-        Divider().padding(.vertical, 3)
+        }.disabled(editor.empty || editor.project.slides.last?.intro != nil)
+        Divider()
         SectionTitle(L("Dauer"))
         Seconds(name: L("Foto-Slide"), value: setting(\.still, 0.5...120), range: 0.5...120, step: 0.5)
         Seconds(name: L("Video"), value: setting(\.video, 0.1...3600), range: 0.1...3600, step: 0.5)
         Seconds(name: L("Überblendung"), value: setting(\.dissolve, 0...3), range: 0...3)
-        Divider().padding(.vertical, 3)
-        BookendsButton(editor: editor)
-        Divider().padding(.vertical, 3)
+        Divider()
         SectionTitle(L("Bildwirkung"))
         HStack {
             Text(L("Sanfter Zoom"))
@@ -238,6 +289,116 @@ struct VideoOptions: View {
     }
 }
 
+private struct LayoutChooser: View {
+    @ObservedObject var editor: Editor
+    let slide: Slide
+    @StateObject private var dropdown = PopoverState()
+
+    var body: some View {
+        let options = slide.options
+        let current = slide.layout % options.count
+        HStack(spacing: 8) {
+            HStack(spacing: 2) {
+                Button {
+                    editor.chooseLayout((current + 1) % options.count, for: slide.id)
+                } label: {
+                    Text(L("Layout wechseln")).lineLimit(1).frame(maxWidth: .infinity)
+                }
+                Button { dropdown.shown.toggle() } label: {
+                    Image(systemName: dropdown.shown ? "chevron.up" : "chevron.down")
+                        .font(.system(size: 10, weight: .semibold)).frame(width: 10, height: 16)
+                }
+                .help(L("Alle Layouts")).accessibilityLabel(L("Alle Layouts"))
+            }
+            Button(L("Autolayout")) {
+                dropdown.shown = false
+                editor.chooseLayout(nil, for: slide.id)
+            }.help(L("Layout mit dem geringsten Bildbeschnitt wählen"))
+        }
+        if dropdown.shown {
+            LayoutGrid(slide: slide, options: options, current: current) { index in
+                dropdown.shown = false
+                editor.chooseLayout(index, for: slide.id)
+            }
+        }
+    }
+}
+
+private struct LayoutGrid: View {
+    // All choices share one thumbnail per clip, including video frames.
+    private final class Previews: ObservableObject {
+        @Published var images: [UUID: CGImage] = [:]
+        @Published var hovered: Int?
+    }
+    @StateObject private var previews = Previews()
+    let slide: Slide
+    let options: [Arrangement]
+    let current: Int
+    let choose: (Int) -> Void
+
+    var body: some View {
+        let columns = Array(repeating: GridItem(.flexible(), spacing: 9), count: min(3, options.count))
+        LazyVGrid(columns: columns, spacing: 9) {
+            ForEach(options.indices, id: \.self) { index in
+                let selected = current == index
+                Button { choose(index) } label: {
+                    miniature(options[index])
+                        .clipShape(RoundedRectangle(cornerRadius: 4))
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 6)
+                                .stroke(selected ? Color.honey : .white.opacity(previews.hovered == index ? 0.75 : 0),
+                                        lineWidth: 2).padding(-2)
+                        }
+                        .overlay(alignment: .bottomTrailing) {
+                            if selected {
+                                Image(systemName: "checkmark").font(.system(size: 8, weight: .bold))
+                                    .foregroundStyle(Color.desk).frame(width: 14, height: 14)
+                                    .background(Color.honey, in: Circle()).padding(3)
+                            }
+                        }
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(L("Layout %ld von %ld", index + 1, options.count))
+                .accessibilityAddTraits(selected ? .isSelected : [])
+                .onHover { inside in
+                    if inside { previews.hovered = index }
+                    else if previews.hovered == index { previews.hovered = nil }
+                }
+            }
+        }
+        .padding(9).background(Color.desk, in: RoundedRectangle(cornerRadius: 9))
+        .task(id: slide.clips) {
+            for clip in slide.clips {
+                let image = try? await Media.thumbnail(clip, size: 256)
+                guard !Task.isCancelled else { return }
+                previews.images[clip.id] = image
+            }
+        }
+    }
+
+    private func miniature(_ option: Arrangement) -> some View {
+        Color.black.aspectRatio(16.0 / 9, contentMode: .fit).overlay {
+            GeometryReader { geo in
+                let scale = geo.size.width / Layout.canvas.width
+                ForEach(slide.clips.indices, id: \.self) { i in
+                    let rect = option.rects[i]
+                    Group {
+                        if let image = previews.images[slide.clips[i].id] {
+                            Image(decorative: image, scale: 1).resizable().scaledToFill()
+                        } else {
+                            Color.gray.opacity(0.7)
+                        }
+                    }
+                    .frame(width: max(0, rect.width * scale - 1.5), height: max(0, rect.height * scale - 1.5))
+                    .clipped()
+                    .position(x: rect.midX * scale, y: rect.midY * scale)
+                }
+            }
+        }
+    }
+}
+
 struct SlideOptions: View {
     @ObservedObject var editor: Editor
     var body: some View {
@@ -250,17 +411,10 @@ struct SlideOptions: View {
                 Text(String(format: "%.1f s", locale: Locale.current, editor.timeline.entries[editor.selection].duration)).foregroundStyle(.secondary)
             }
             if slide.clips.count > 1 {
-                HStack {
-                    Button {
-                        editor.edit { $0.slides[editor.selection].layout = (slide.layout % slide.options.count + 1) % slide.options.count }
-                    } label: { Label(L("Layout wechseln"), systemImage: "rectangle.split.2x2") }
-                    Button(L("Autolayout")) {
-                        editor.edit { $0.slides[editor.selection].autoLayout() }
-                    }.help(L("Layout mit dem geringsten Bildbeschnitt wählen"))
-                }
+                LayoutChooser(editor: editor, slide: slide).id(slide.id)
             }
             ForEach(slide.clips) { clip in
-                let selected = clip.id == (editor.selectedClip ?? slide.clips.first?.id)
+                let selected = clip.id == editor.selectedClip
                 HStack(spacing: 8) {
                     HStack {
                         Image(systemName: "line.3.horizontal").foregroundStyle(.secondary)
@@ -268,89 +422,90 @@ struct SlideOptions: View {
                         Text(clip.url.lastPathComponent).lineLimit(1).truncationMode(.middle)
                         Spacer(minLength: 0)
                     }.overlay { SwapSurface(editor: editor, item: .clip(clip.id), name: clip.url.lastPathComponent) }
-                    Button { editor.edit { $0.remove(clip.id) } } label: { Image(systemName: "trash") }.help(L("Aus dem Film entfernen"))
+                    Button { editor.remove(.clip(clip.id)) } label: { Image(systemName: "trash") }.help(L("Aus dem Memory entfernen"))
                 }.padding(7).background(selected ? Color.honey.opacity(0.13) : Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 8))
 
             }
             if let clip = slide.clips.first(where: { $0.id == editor.selectedClip }) ?? slide.clips.first, clip.video {
                 VideoOptions(editor: editor, clip: clip)
             }
-            Divider()
-            Text(L("Für eine eigene Slide ziehe das Foto oder Video auf das Plus zwischen zwei Slides. Auf einer Slide tauschst du es aus oder fügst es mit ⌃ Ctrl hinzu."))
-                .font(.callout).foregroundStyle(.secondary)
         } else { Text(L("Wähle zuerst deine Medien.")) }
-        if editor.slide?.intro == nil && !editor.empty && editor.selection == editor.project.slides.count - 1 {
-            Divider()
-            BookendsButton(editor: editor)
-        }
     }
 }
 
 struct SongRow: View {
     @ObservedObject var editor: Editor
     let song: Song
-    let index: Int
+    @StateObject private var trimming = PopoverState()
 
     func trim(_ key: WritableKeyPath<Song, Double?>) -> Binding<Double> {
-        Binding(get: { song[keyPath: key] ?? 0 }, set: { value in
-            editor.edit("\(song.id)\(key)") { project in
-                guard let i = project.music.firstIndex(where: { $0.id == song.id }) else { return }
-                let current = project.music[i]
-                let limit = current.playable + (current[keyPath: key] ?? 0) - 0.1
-                project.music[i][keyPath: key] = max(0, min(limit, value))
-            }
-        })
+        Binding(get: { song[keyPath: key] ?? 0 },
+                set: { editor.trimSong(song.id, key, seconds: $0) })
     }
     var body: some View {
-        VStack(spacing: 10) {
-            HStack(spacing: 6) {
-                Text("\(index+1)").monospacedDigit().foregroundStyle(.secondary)
+        let name = song.url.deletingPathExtension().lastPathComponent
+        let trimmed = song.playable < song.duration
+        HStack(spacing: 6) {
+            HStack(spacing: 9) {
+                Image(systemName: "line.3.horizontal").foregroundStyle(.secondary)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(song.url.deletingPathExtension().lastPathComponent).lineLimit(2).help(song.url.path)
-                    Text(L("%@ von %@", timestamp(song.playable), timestamp(song.duration))).font(.caption).foregroundStyle(.secondary)
+                    Text(name).lineLimit(1).truncationMode(.middle)
+                    Text(trimmed ? L("%@ von %@", timestamp(song.playable), timestamp(song.duration)) : timestamp(song.duration))
+                        .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 0)
-                Button { editor.edit { $0.music.swapAt(index, index-1) } } label: { Image(systemName: "chevron.up") }
-                    .disabled(index == 0).help(L("Nach oben"))
-                Button { editor.edit { $0.music.swapAt(index, index+1) } } label: { Image(systemName: "chevron.down") }
-                    .disabled(index + 1 == editor.project.music.count).help(L("Nach unten"))
-                Button { editor.edit { $0.music.remove(at: index) } } label: { Image(systemName: "xmark") }
-                    .help(L("Titel entfernen"))
-            }.controlSize(.small)
-            DisclosureGroup(L("Titel kürzen")) {
-                VStack(spacing: 8) {
+            }
+            .padding(.vertical, 8)
+            .overlay { SwapSurface(editor: editor, item: .song(song.id), name: name) }
+            Button { trimming.shown.toggle() } label: {
+                Image(systemName: "scissors").foregroundStyle(trimmed ? Color.honey : Color.primary)
+                    .frame(width: 24, height: 24).contentShape(Rectangle())
+            }
+            .help(L("Titel kürzen")).accessibilityLabel(L("Titel kürzen"))
+            .popover(isPresented: $trimming.shown, arrowEdge: .leading) {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text(name).font(.headline).lineLimit(2).truncationMode(.middle)
                     Seconds(name: L("Vorne kürzen"), value: trim(\.trimStart),
                             range: 0...max(0, song.duration - (song.trimEnd ?? 0) - 0.1))
                     Seconds(name: L("Hinten kürzen"), value: trim(\.trimEnd),
                             range: 0...max(0, song.duration - (song.trimStart ?? 0) - 0.1))
-                }.padding(.top, 6)
+                    Divider()
+                    HStack {
+                        Text(L("%@ von %@", timestamp(song.playable), timestamp(song.duration)))
+                            .monospacedDigit().foregroundStyle(.secondary)
+                        Spacer()
+                        Button(L("Fertig")) { trimming.shown = false }.buttonStyle(.bordered)
+                    }
+                }.padding(16).frame(width: 286)
             }
-        }
+            Button { editor.remove(.song(song.id)) } label: {
+                Image(systemName: "xmark").foregroundStyle(.secondary)
+                    .frame(width: 24, height: 24).contentShape(Rectangle())
+            }.help(L("Titel entfernen")).accessibilityLabel(L("Titel entfernen"))
+        }.buttonStyle(.plain)
     }
 }
 
 struct MusicOptions: View {
     @ObservedObject var editor: Editor
     var body: some View {
-        SectionTitle(L("Wiedergabeliste"))
+        SectionTitle(L("Wiedergabeliste"), info:
+            L("Ziehe Musik aus dem Finder ins Fenster. Die Überblendung gilt auch für Wiederholungen und dauert höchstens die Hälfte des kürzeren Titels."))
         Button { editor.importFiles(music: true) } label: {
             Label(L("Musik hinzufügen"), systemImage: "plus").frame(maxWidth: .infinity)
-        }.controlSize(.large)
+        }.controlSize(.regular)
         FadeSeconds(editor: editor, name: L("Titel überblenden"), key: \.crossfade, maximum: 60)
-        Text(L("Ziehe Musik aus dem Finder ins Fenster. Die Überblendung gilt auch für Wiederholungen und dauert höchstens die Hälfte des kürzeren Titels."))
-            .font(.callout).foregroundStyle(.secondary)
-        ForEach(Array(editor.project.music.enumerated()), id: \.element.id) { index, song in
-            SongRow(editor: editor, song: song, index: index)
-            Divider()
+        VStack(spacing: 0) {
+            ForEach(editor.project.music) { song in
+                SongRow(editor: editor, song: song)
+                Divider()
+            }
         }
         SectionTitle(L("Videoton"))
         Toggle(L("Originalton ein- und ausblenden"), isOn: Binding(get: { editor.project.videoAudio == true }, set: { on in
             editor.edit { $0.videoAudio = on }
         })).toggleStyle(.switch).controlSize(.small)
         if editor.project.videoAudio == true {
-            Toggle(L("Lautstärke angleichen"), isOn: Binding(get: { editor.project.normalize != false }, set: { on in
-                editor.edit { $0.normalize = on }
-            }))
             HStack {
                 Text(L("Musik bei Videoton"))
                 Spacer()
@@ -375,7 +530,7 @@ struct Inspector: View {
                         Text(L(panel.rawValue))
                             .font(.system(size: 12, weight: .medium)).lineLimit(1)
                             .padding(.horizontal, 6).frame(maxWidth: .infinity, minHeight: 26)
-                            .fixedSize(horizontal: panel == .bookends, vertical: false)
+                            .fixedSize(horizontal: panel == .bookends || panel == .memory, vertical: false)
                             .background(.white.opacity(selected ? 0.16 : 0), in: RoundedRectangle(cornerRadius: 6))
                             .contentShape(Rectangle())
                     }
@@ -390,9 +545,9 @@ struct Inspector: View {
                 BookendsOptions(editor: editor)
             } else {
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 14) {
+                    VStack(alignment: .leading, spacing: 10) {
                         switch editor.tab {
-                        case .film: FilmOptions(editor: editor)
+                        case .memory: MemoryOptions(editor: editor)
                         case .slide: SlideOptions(editor: editor)
                         case .music: MusicOptions(editor: editor)
                         case .bookends: EmptyView()

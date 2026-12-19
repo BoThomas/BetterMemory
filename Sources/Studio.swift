@@ -40,7 +40,15 @@ struct SlideKeys: NSViewRepresentable {
                   !(window.firstResponder is NSText), !(window.firstResponder is NSSlider),
                   event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty,
                   let editor, !editor.busy, !editor.empty, editor.dragSource == nil,
-                  event.keyCode == 123 || event.keyCode == 124 else { return false }
+                  editor.message == nil, !editor.showingExport else { return false }
+            if event.keyCode == 51 || event.keyCode == 117 {
+                guard !editor.playing, let slide = editor.slide else { return false }
+                if !event.isARepeat {
+                    editor.remove(editor.selectedClip.map(SwapItem.clip) ?? .slide(slide.id))
+                }
+                return true
+            }
+            guard event.keyCode == 123 || event.keyCode == 124 else { return false }
             let index = editor.selection + (event.keyCode == 123 ? -1 : 1)
             if editor.project.slides.indices.contains(index) { editor.select(index) }
             return true
@@ -292,15 +300,29 @@ struct Workspace: View {
             if !editor.empty {
                 Divider()
                 HStack {
-                    Text(L("Slide %ld von %ld", editor.selection + 1, editor.project.slides.count)).fontWeight(.medium)
-                    Text(editor.project.media.count == 1 ? L("·  1 Medium") : L("·  %ld Medien", editor.project.media.count)).foregroundStyle(.secondary)
+                    if let source = editor.dragSource, !source.isSong {
+                        if source.isSlide {
+                            Label(L("Zwischen Slides verschieben · Auf einer Slide tauschen"),
+                                  systemImage: "arrow.left.arrow.right").foregroundStyle(Color.honey)
+                            if editor.draggedClip(source) != nil {
+                                Text(L("· ⌘ zum Hinzufügen")).foregroundStyle(Color.honey)
+                            }
+                        } else {
+                            Label(L("⌘ halten zum Hinzufügen · Zwischen Slides ablegen für eine neue Slide"),
+                                  systemImage: "hand.draw").foregroundStyle(Color.honey)
+                        }
+                    } else {
+                        Text(L("Slide %ld von %ld", editor.selection + 1, editor.project.slides.count)).fontWeight(.medium)
+                        Text(editor.project.media.count == 1 ? L("·  1 Medium") : L("·  %ld Medien", editor.project.media.count)).foregroundStyle(.secondary)
+                        InfoButton(title: L("Zeitleiste"), details: L("Zeitleiste erklären"))
+                    }
                     Spacer()
                     Button { editor.tab = .music; if editor.project.music.isEmpty { editor.importFiles(music: true) } } label: {
                         Label(editor.project.music.isEmpty ? L("Musik hinzufügen") : (editor.project.music.count == 1 ? L("1 Titel") : L("%ld Titel", editor.project.music.count)), systemImage: "music.note")
                     }
-                    Button { editor.edit { $0.slides.remove(at: editor.selection) } } label: {
+                    Button { if let slide = editor.slide { editor.remove(.slide(slide.id)) } } label: {
                         Image(systemName: "trash")
-                    }.help(L("Slide aus dem Film entfernen"))
+                    }.help(L("Slide aus dem Memory entfernen"))
                 }.padding(.horizontal, 20).padding(.top, 12)
                 Filmstrip(editor: editor)
             }

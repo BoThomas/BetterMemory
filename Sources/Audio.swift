@@ -83,7 +83,7 @@ private func videoSegment(_ clip: Clip, project: Project, start: Double, sound: 
     let at = secondsTime(start) + (range.start - offset)
     let level = try readPCM(asset, audio, range: range)
     guard level.peak > 0.0001 else { return nil }
-    let gain: Float = project.normalize == false ? 1 : level.gain
+    let gain = level.gain
     if gain <= 1 {
         return Segment(asset: asset, track: audio, range: range, at: at, gain: gain)
     }
@@ -184,7 +184,7 @@ private func musicEnvelope(windows: [CMTimeRange], duration: Double, duck: Doubl
 }
 
 // AVAudioMix ramps on one track must not overlap. Multiply the crossfade by
-// the music envelope (ducking and film ending) before sending ramps to AVFoundation.
+// the music envelope (ducking and ending) before sending ramps to AVFoundation.
 private struct MusicRegion {
     let parameters: AVMutableAudioMixInputParameters
     let start: Double

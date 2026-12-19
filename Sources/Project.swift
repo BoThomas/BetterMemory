@@ -1,7 +1,7 @@
 import Foundation
 import CoreGraphics
 
-// Use the app language for text baked into movies as well as native controls.
+// Use the app language for text rendered into exported videos as well as native controls.
 let appLocale = Locale(identifier: Bundle.main.preferredLocalizations.first ?? "de")
 
 func L(_ key: String, _ arguments: CVarArg...) -> String {
@@ -63,7 +63,7 @@ enum MediaOrder: String, Codable, CaseIterable {
 }
 
 struct Intro: Codable, Equatable {
-    var text = L("Mein Film")
+    var text = L("Mein Memory")
     var photo = true
     var duration = 3.0
 }
@@ -88,6 +88,24 @@ struct Settings: Codable, Equatable {
     var transitions: FadeSettings {
         get { fades ?? FadeSettings() }
         set { fades = newValue }
+    }
+}
+
+enum SwapItem: Equatable {
+    case slide(UUID)
+    case clip(UUID)
+    case song(UUID)
+
+    var id: UUID {
+        switch self { case .slide(let id), .clip(let id), .song(let id): return id }
+    }
+    var isSong: Bool {
+        if case .song = self { return true }
+        return false
+    }
+    var isSlide: Bool {
+        if case .slide = self { return true }
+        return false
     }
 }
 
@@ -122,7 +140,6 @@ struct Project: Codable, Equatable {
     var music: [Song] = []
     var order: MediaOrder? = .oldest
     var videoAudio: Bool? = true
-    var normalize: Bool? = true
     var duck: Double? = 0.25
     var showMonths: Bool?
     var intro: Intro? { slides.first?.intro }
@@ -161,10 +178,9 @@ struct Project: Codable, Equatable {
     }
     var media: [Clip] { slides.flatMap(\.clips) }
 
-    mutating func arrange(_ clips: [Clip], shuffleLayouts: Bool = false) {
-        if shuffleLayouts { settings.seed = (settings.seed + 1) % 10000 }
-        let prefix = slides.prefix(while: { $0.intro != nil })
-        slides = Array(prefix) + Layout.plan(clips, settings)
+    mutating func arrange(_ clips: [Clip], from start: Int = 0) {
+        let first = max(start, intro == nil ? 0 : 1)
+        slides.replaceSubrange(first..., with: Layout.plan(clips, settings))
     }
 
     mutating func remove(_ id: UUID) {
@@ -191,21 +207,35 @@ struct Project: Codable, Equatable {
         return slides.firstIndex { $0.id == slideID }
     }
 
-    // Gap indices refer to the filmstrip before we remove the dragged clip.
-    func insertionSource(_ clipID: UUID, at gap: Int) -> Int? {
-        guard (0...slides.count).contains(gap), gap > 0 || intro == nil,
-              let from = slides.firstIndex(where: { $0.clips.contains { $0.id == clipID } }) else { return nil }
-        if slides[from].clips.count == 1 && (gap == from || gap == from + 1) { return nil }
+    // The gap refers to the timeline before removing the source.
+    func insertionSource(_ item: SwapItem, at gap: Int) -> Int? {
+        guard (0...slides.count).contains(gap), gap > 0 || intro == nil else { return nil }
+        let index: Int?
+        switch item {
+        case .song: return nil
+        case .slide(let id): index = slides.firstIndex { $0.id == id && $0.intro == nil }
+        case .clip(let id): index = slides.firstIndex { $0.clips.contains { $0.id == id } }
+        }
+        guard let from = index else { return nil }
+        if item.isSlide || slides[from].clips.count == 1 {
+            guard gap != from && gap != from + 1 else { return nil }
+        }
         return from
     }
 
-    mutating func insertSlide(for clipID: UUID, at gap: Int) -> Int? {
-        guard let from = insertionSource(clipID, at: gap),
-              let clip = slides[from].clips.first(where: { $0.id == clipID }) else { return nil }
-        let standalone = slides[from].clips.count == 1
-        let destination = gap - (standalone && from < gap ? 1 : 0)
-        let slide = standalone ? slides.remove(at: from) : Slide(clips: [clip])
-        if !standalone { remove(clipID, at: from) }
+    mutating func insertSlide(for item: SwapItem, at gap: Int) -> Int? {
+        guard let from = insertionSource(item, at: gap) else { return nil }
+        let destination: Int
+        let slide: Slide
+        if case .clip(let id) = item, slides[from].clips.count > 1 {
+            guard let clip = slides[from].clips.first(where: { $0.id == id }) else { return nil }
+            slide = Slide(clips: [clip])
+            remove(id, at: from)
+            destination = gap
+        } else {
+            slide = slides.remove(at: from)
+            destination = from < gap ? gap - 1 : gap
+        }
         slides.insert(slide, at: destination)
         order = .manual
         return destination

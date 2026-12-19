@@ -56,16 +56,34 @@ struct Check {
         let video = clips.first(where: { $0.video })!
         split.slides[1].clips.append(video)
         let beforeSplit = split
-        precondition(split.insertSlide(for: video.id, at: 0) == nil)
-        precondition(split.insertSlide(for: video.id, at: 4) == nil)
-        precondition(split.insertSlide(for: clips[4].id, at: 2) == nil)
+        precondition(split.insertSlide(for: .clip(video.id), at: 0) == nil)
+        precondition(split.insertSlide(for: .clip(video.id), at: 4) == nil)
+        precondition(split.insertSlide(for: .clip(clips[4].id), at: 2) == nil)
         precondition(split == beforeSplit)
-        precondition(split.insertSlide(for: video.id, at: 2) == 2)
+        precondition(split.insertSlide(for: .clip(video.id), at: 2) == 2)
         precondition(split.slides[2].clips == [video] && split.slides[3] == oldSlide)
         precondition(best(split.slides[1]) && split.intro != nil)
-        precondition(split.insertSlide(for: video.id, at: 1) == 1)
+        precondition(split.insertSlide(for: .clip(video.id), at: 1) == 1)
         precondition(split.slides[1].clips == [video] && split.media.count == beforeSplit.media.count)
         precondition(Set(split.media.map(\.id)) == Set(beforeSplit.media.map(\.id)))
+        // Preserve the full collage, including its identity, custom layout and video trim.
+        split = beforeSplit
+        split.slides[1].layout = 2
+        split.slides[1].clips[3].start = 0.3
+        split.slides[1].clips[3].length = 0.5
+        let collage = split.slides[1]
+        let source = SwapItem.slide(collage.id)
+        let beforeMove = split
+        for gap in [-1, 0, 1, 2, 4] {
+            precondition(split.insertSlide(for: source, at: gap) == nil)
+        }
+        precondition(split.insertSlide(for: .slide(split.slides[0].id), at: 3) == nil)
+        precondition(split == beforeMove)
+        precondition(split.insertSlide(for: source, at: 3) == 2)
+        precondition(split.slides == [beforeMove.slides[0], oldSlide, collage])
+        precondition(split.insertSlide(for: source, at: 1) == 1)
+        precondition(split.slides == beforeMove.slides && split.order == .manual)
+
         var project = Project()
         precondition(project.order == .oldest)
         project.arrange(clips)
@@ -164,9 +182,8 @@ struct Check {
         try JSONEncoder().encode(mix).write(to: saved)
         let roundTrip = try Project.read(saved)
         precondition(roundTrip == mix)
-        for variant in ["mix", "solo", "raw"] {
+        for variant in ["mix", "solo"] {
             if variant == "solo" { mix.music = [] }
-            if variant == "raw" { mix.normalize = false }
             try await Movie.write(mix, to: dir.appendingPathComponent(variant + ".mp4"), width: 640) { _ in }
         }
         var first = try await Media.song(dir.appendingPathComponent("first.wav"))

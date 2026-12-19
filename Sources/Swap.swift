@@ -1,18 +1,5 @@
 import SwiftUI
 
-enum SwapItem: Equatable {
-    case slide(UUID)
-    case clip(UUID)
-
-    var id: UUID {
-        switch self { case .slide(let id), .clip(let id): return id }
-    }
-    var isSlide: Bool {
-        if case .slide = self { return true }
-        return false
-    }
-}
-
 // AppKit lets a local drag advertise only move, never the default copy (+).
 // Filmstrip thumbnails expose one slide source and individual clip destinations.
 struct SwapSurface: NSViewRepresentable {
@@ -26,7 +13,11 @@ struct SwapSurface: NSViewRepresentable {
         view.item = item
         view.thumbnail = thumbnail
         view.name = name
-        view.toolTip = name + (item.isSlide ? L(" · Auf eine andere Slide ziehen") : L(" · Zum Tauschen auf ein anderes Bild ziehen"))
+        switch item {
+        case .song: view.toolTip = L("Zum Sortieren ziehen")
+        case .slide: view.toolTip = name + L(" · Zum Verschieben zwischen Slides ziehen")
+        case .clip: view.toolTip = name + L(" · Zum Tauschen auf ein anderes Bild ziehen")
+        }
         view.setAccessibilityLabel(name)
     }
 }
@@ -54,10 +45,12 @@ final class SwapView: NSView, NSDraggingSource {
     var source: SwapItem?
     private var start: NSPoint?
     enum Action: Equatable {
-        case swap(SwapItem), add(UUID), insert(UUID, Int), full
+        case swap(SwapItem), add(UUID), insert(Int), full
+        case files([URL], Editor.ImportTarget?)
+        case reorder(UUID, after: Bool)
     }
     struct Destination {
-        let source: SwapItem
+        let source: SwapItem?
         let action: Action
         let rect: CGRect
         var valid: Bool {
@@ -71,7 +64,7 @@ final class SwapView: NSView, NSDraggingSource {
 
     override init(frame: NSRect) {
         super.init(frame: frame)
-        registerForDraggedTypes([Self.type])
+        registerForDraggedTypes([Self.type, .fileURL])
     }
     required init?(coder: NSCoder) { nil }
     override func resetCursorRects() {
@@ -81,27 +74,33 @@ final class SwapView: NSView, NSDraggingSource {
     override func mouseUp(with event: NSEvent) {
         guard start != nil, let item, let editor else { return }
         start = nil
+        guard window?.makeFirstResponder(nil) != false else { return }
         switch item {
+        case .song: break
         case .slide(let id):
+            editor.selectedClip = nil
             if let i = editor.project.slides.firstIndex(where: { $0.id == id }) { editor.select(i) }
         case .clip(let id): editor.chooseClip(id)
         }
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {
-        guard item != nil else { return nil }
+        guard let item else { return nil }
         let menu = NSMenu()
-        let entry = menu.addItem(withTitle: item?.isSlide == true ? L("Slide entfernen") : L("Aus dem Film entfernen"),
+        let title: String
+        switch item {
+        case .song: title = L("Titel entfernen")
+        case .slide: title = L("Slide entfernen")
+        case .clip: title = L("Aus dem Memory entfernen")
+        }
+        let entry = menu.addItem(withTitle: title,
                                  action: #selector(removeItem), keyEquivalent: "")
         entry.target = self
         return menu
     }
     @objc private func removeItem() {
         guard let item else { return }
-        editor?.edit { project in
-            if item.isSlide { project.slides.removeAll { $0.id == item.id } }
-            else { project.remove(item.id) }
-        }
+        editor?.remove(item)
     }
 
     override func mouseDragged(with event: NSEvent) {
@@ -142,7 +141,7 @@ final class SwapView: NSView, NSDraggingSource {
     }
 
     func target(for source: SwapItem, at point: NSPoint) -> (SwapItem, CGRect)? {
-        guard let item, bounds.contains(point), item != source else { return nil }
+        guard let item, !item.isSong, !source.isSong, bounds.contains(point), item != source else { return nil }
         if source.isSlide == item.isSlide { return (item, bounds) }
         guard !source.isSlide, let thumbnail else { return nil }
         for (clip, rect) in zip(thumbnail.clips, thumbnail.frames) {
@@ -153,11 +152,19 @@ final class SwapView: NSView, NSDraggingSource {
     }
     func destination(for source: SwapItem, at point: NSPoint, modifiers: NSEvent.ModifierFlags) -> Destination? {
         guard bounds.contains(point) else { return nil }
-        if let gap {
-            guard let id = editor?.insertionClip(source, at: gap) else { return nil }
-            return Destination(source: source, action: .insert(id, gap), rect: bounds)
+        if case .song(let id) = source {
+            guard case .song(let target) = item, id != target, let songs = editor?.project.music,
+                  let from = songs.firstIndex(where: { $0.id == id }),
+                  let to = songs.firstIndex(where: { $0.id == target }) else { return nil }
+            // For adjacent rows there is only one possible change of order.
+            let after = abs(from - to) == 1 ? from < to : point.y >= bounds.midY
+            return Destination(source: source, action: .reorder(target, after: after), rect: bounds)
         }
-        if let thumbnail, modifiers.contains(.control) {
+        if let gap {
+            guard editor?.project.insertionSource(source, at: gap) != nil else { return nil }
+            return Destination(source: source, action: .insert(gap), rect: bounds)
+        }
+        if let thumbnail, modifiers.contains(.command) {
             guard let id = editor?.draggedClip(source), thumbnail.intro == nil,
                   !thumbnail.clips.contains(where: { $0.id == id }) else { return nil }
             let action: Action = thumbnail.hasRoom ? .add(thumbnail.id) : .full
@@ -167,17 +174,43 @@ final class SwapView: NSView, NSDraggingSource {
         return Destination(source: source, action: .swap(target), rect: rect)
     }
 
+    func fileDestination(_ pasteboard: NSPasteboard) -> Destination? {
+        guard let editor, !editor.busy,
+              let urls = pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
+              !urls.isEmpty else { return nil }
+        let action: Action
+        if item?.isSong == true {
+            action = .files(urls, nil)
+        } else if !urls.contains(where: { Media.isVisual($0) || $0.hasDirectoryPath }) {
+            // Music and saved projects retain their window-wide drop behavior.
+            guard urls.contains(where: { Media.isAudio($0) || $0.pathExtension.lowercased() == "bettermemory" }) else { return nil }
+            action = .files(urls, nil)
+        } else if let gap {
+            action = .files(urls, .gap(gap))
+        } else if let slide = thumbnail ?? editor.slide, slide.intro == nil {
+            action = slide.hasRoom ? .files(urls, .slide(slide.id)) : .full
+        } else { return nil }
+        return Destination(source: nil, action: action, rect: bounds)
+    }
+
     private func destination(_ info: NSDraggingInfo) -> Destination? {
-        guard let sender = info.draggingSource as? SwapView, sender.editor === editor,
-              let source = sender.source else { return nil }
-        return destination(for: source, at: convert(info.draggingLocation, from: nil), modifiers: NSEvent.modifierFlags)
+        if let sender = info.draggingSource as? SwapView {
+            guard sender.editor === editor, let source = sender.source else { return nil }
+            return destination(for: source, at: convert(info.draggingLocation, from: nil), modifiers: NSEvent.modifierFlags)
+        }
+        // Finder URLs are read once on entry, never on every mouse move.
+        return highlight
     }
     override func wantsPeriodicDraggingUpdates() -> Bool { true }
-    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { draggingUpdated(sender) }
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        if !(sender.draggingSource is SwapView) { highlight = fileDestination(sender.draggingPasteboard) }
+        return draggingUpdated(sender)
+    }
     override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
-        if thumbnail != nil || gap != nil, let event = NSApp.currentEvent { _ = autoscroll(with: event) }
+        if thumbnail != nil || gap != nil || item?.isSong == true, let event = NSApp.currentEvent { _ = autoscroll(with: event) }
         highlight = destination(sender)
-        return highlight?.valid == true ? .move : []
+        guard let highlight, highlight.valid else { return [] }
+        return highlight.source == nil ? .copy : .move
     }
     override func draggingEnded(_ sender: NSDraggingInfo) { highlight = nil }
     override func draggingExited(_ sender: NSDraggingInfo?) { highlight = nil }
@@ -191,20 +224,53 @@ final class SwapView: NSView, NSDraggingSource {
     func perform(_ drop: Destination) -> Bool {
         guard let editor else { return false }
         switch drop.action {
-        case .swap(let to): return editor.exchange(drop.source, to)
-        case .add(let target): return editor.move(drop.source.id, into: target)
-        case .insert(let clipID, let index): return editor.insertSlide(for: clipID, at: index)
+        case .reorder(let target, let after):
+            guard case .song(let id) = drop.source else { return false }
+            return editor.moveSong(id, relativeTo: target, after: after)
+        case .files(let urls, let target): return editor.dropFiles(urls, at: target)
+        case .swap(let to):
+            guard let source = drop.source else { return false }
+            return editor.exchange(source, to)
+        case .add(let target):
+            guard let source = drop.source else { return false }
+            return editor.move(source.id, into: target)
+        case .insert(let index):
+            guard let source = drop.source else { return false }
+            return editor.insertSlide(for: source, at: index)
         case .full: return false
         }
     }
 
     override func draw(_ dirtyRect: NSRect) {
+        if item?.isSong == true {
+            guard case .reorder(_, let after) = highlight?.action else { return }
+            NSColor(Color.honey).setFill()
+            NSBezierPath(roundedRect: CGRect(x: 0, y: after ? bounds.maxY - 3 : 0,
+                                            width: bounds.width, height: 3), xRadius: 1.5, yRadius: 1.5).fill()
+            return
+        }
         if let gap {
-            guard let editor, let dragging = editor.dragSource,
-                  editor.insertionClip(dragging, at: gap) != nil else { return }
+            if highlight == nil {
+                guard let editor, let dragging = editor.dragSource,
+                      editor.project.insertionSource(dragging, at: gap) != nil else { return }
+            }
             let active = highlight != nil
-            let mint = NSColor(srgbRed: 0.55, green: 0.93, blue: 0.75, alpha: 1)
             let x = bounds.midX, y = bounds.midY
+            if (highlight?.source ?? editor?.dragSource)?.isSlide == true {
+                // Inserting an existing slide moves it. Reserve the plus for new slides.
+                let inset: CGFloat = active ? 5 : bounds.height * 0.32
+                let width: CGFloat = active ? 3 : 2
+                NSColor(Color.honey).withAlphaComponent(active ? 1 : 0.5).setFill()
+                NSBezierPath(roundedRect: bounds.insetBy(dx: x - width / 2, dy: inset),
+                             xRadius: 1, yRadius: 1).fill()
+                if active {
+                    for edge in [inset, bounds.maxY - inset] {
+                        NSBezierPath(ovalIn: NSRect(x: x - 4, y: edge - 4, width: 8, height: 8)).fill()
+                    }
+                }
+                return
+            }
+            let mint = NSColor(srgbRed: 0.55, green: 0.93, blue: 0.75, alpha: 1)
             let radius: CGFloat = active ? 9 : 6
             mint.withAlphaComponent(active ? 1 : 0.55).setFill()
             if active {
@@ -222,7 +288,7 @@ final class SwapView: NSView, NSDraggingSource {
         let color: NSColor
         let text: String
         switch highlight?.action {
-        case .add:
+        case .add, .files:
             text = L("+  Hinzufügen")
             color = NSColor(srgbRed: 0.55, green: 0.93, blue: 0.75, alpha: 1)
         case .full:
